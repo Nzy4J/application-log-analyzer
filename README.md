@@ -1,17 +1,19 @@
 # Application Log Analyzer
 
-A Python CLI for filtering, summarizing, and investigating application logs.
+A Python command-line tool for validating, filtering, and summarizing structured application logs.
 
 ## Status
 
-Early development. JSON Lines reading and record validation are implemented,
-with an initial suite of 19 automated tests. Filtering, summaries, and the
-command-line interface are not yet implemented.
+Under development. JSON Lines reading, record validation, level and service
+filtering, summaries, and a command-line interface are implemented.
+
+The current suite contains 63 automated tests. Summaries count records by
+level and service; grouping by exact message remains planned.
 
 ## Goal
 
-Make structured application logs easier to inspect by filtering records
-and summarizing recurring errors.
+Make structured application logs easier to inspect through clear diagnostics,
+targeted filtering, and summaries of matching records.
 
 ## First milestone: v0.1.0
 
@@ -22,35 +24,184 @@ and summarizing recurring errors.
 - Include synthetic sample logs and automated tests.
 - Document setup, usage, and known limitations.
 
-Records use timestamp, level, service, and message fields.
-See [the input format specification](docs/input-format.md) for validation rules.
+This milestone is not yet complete. Exact-message summaries remain outstanding.
+
+## Input format
+
+Input must be UTF-8 JSON Lines: one JSON object per nonblank line.
+
+Each record requires string values for `timestamp`, `level`, `service`, and
+`message`. Supported levels are `DEBUG`, `INFO`, `WARN`, `ERROR`, and `CRITICAL`.
+
+Blank lines are ignored. Invalid records are reported using their physical
+source line numbers, and processing continues with subsequent records.
+
+See [the input format specification](docs/input-format.md) for full validation rules.
 
 ## Development setup
 
-Development currently uses Python 3.12.3 on WSL Ubuntu.
-The current code and tests use only the Python standard library.
+Development and testing currently use Python 3.12.3 on WSL Ubuntu.
+The code and tests use only the Python standard library.
 
-Run the commands below from the repository root.
+Clone the repository and enter its root directory:
+
+```bash
+git clone https://github.com/Nzy4J/application-log-analyzer.git
+cd application-log-analyzer
+```
+
+The commands below use Bash syntax, suitable for WSL Ubuntu. Run them from
+the repository root.
+
+`PYTHONPATH=src` tells Python where to find the `logtool` package.
+No third-party package installation is currently required.
+
+## Usage
+
+Display help:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli --help
+```
+
+Summarize all valid records in the sample file:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli examples/sample.jsonl
+```
+
+Expected output:
+
+```text
+Matching records: 6
+By level:
+  ERROR: 3
+  INFO: 2
+  WARN: 1
+By service:
+  checkout: 3
+  payments: 3
+```
+
+Filter by level:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli examples/sample.jsonl --level ERROR
+```
+
+Filter by service:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli examples/sample.jsonl --service payments
+```
+
+Apply both filters:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli examples/sample.jsonl --level ERROR --service payments
+```
+
+Replace `examples/sample.jsonl` with the path to your own compatible file.
+Quote paths or service names containing spaces.
+
+### Filtering and summaries
+
+- Filters use exact, case-sensitive matching.
+- A level filter selects only that level. `ERROR` does not include `CRITICAL`.
+- When both filters are supplied, a record must match both.
+- Omitting a filter leaves that field unrestricted.
+- Summaries count only matching valid records.
+- Level and service groups are printed alphabetically.
+- Empty files and filters with no matches produce a zero total and empty
+  category sections.
+
+### Diagnostics
+
+Summaries are written to standard output (stdout). Diagnostics are written
+to standard error (stderr).
+
+Invalid-record diagnostics use this format:
+
+```text
+path:line_number: message
+```
+
+For example, a record missing its timestamp on line 1 produces:
+
+```text
+logs.jsonl:1: Missing field: timestamp
+```
+
+Filters do not hide invalid-record diagnostics. Valid records are still
+summarized when other records are malformed.
+
+File-opening, reading, or UTF-8 decoding failures produce a file-level
+diagnostic and no summary.
+
+To try the deliberately malformed example:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli examples/mixed.jsonl
+```
+
+### Exit statuses
+
+| Status | Meaning |
+|---|---|
+| `0` | Processing completed without invalid records or file errors. Empty files and no matches also return `0`. |
+| `1` | Invalid records were encountered, or the file could not be read or decoded. |
+| `2` | Command-line arguments were invalid. |
+
+Requesting `--help` exits with status `0`.
+
+In Bash, inspect the exit status immediately after running a command:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli examples/sample.jsonl
+echo $?
+```
 
 ## Running tests
+
+Run the complete test suite:
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-The tests cover record and timestamp validation, blank lines, line numbering,
-continued processing after invalid records, and file-opening/decoding errors.
+Run only the CLI tests:
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_cli.py' -v
+```
+
+Tests cover:
+
+- Required-field, level, and timestamp validation.
+- Blank lines, physical line numbers, and continued processing after invalid records.
+- File-opening and UTF-8 decoding failures.
+- Individual and combined filters, exact matching, and input preservation.
+- Level and service counts, duplicate records, and filtered summaries.
+- CLI arguments, help, summary formatting, stdout/stderr separation, and return statuses.
+
+CLI file-processing tests create temporary files rather than depending on
+the example files.
 
 ## Current limitations
 
-The reader returns separate lists of validated records and errors, each
-paired with physical source line numbers. Results are collected in memory.
-Running `src/logtool/parser.py` directly reads the hardcoded
-`examples/mixed.jsonl` file and prints valid records followed by errors.
-Filtering, summaries, and CLI arguments are planned.
+- Only UTF-8 JSON Lines input is supported.
+- Valid records and diagnostics are collected in memory; this is not a
+  bounded-memory streaming implementation.
+- Summaries group by level and service, without exact-message grouping.
+- The CLI prints summaries rather than individual matching records.
+- File-level reading or decoding failures prevent a summary from being produced.
+- Automated checks with GitHub Actions have not yet been configured.
+- The documented commands have been verified on Python 3.12.3 with WSL Ubuntu;
+  other environments have not yet been verified.
 
 ## Planned extensions
 
+- Exact-message summaries.
 - Additional input formats, beginning with CSV.
 - Expanded edge-case tests and automated checks with GitHub Actions.
 - PostgreSQL storage and reporting.
@@ -59,9 +210,16 @@ Filtering, summaries, and CLI arguments are planned.
 
 ## Sample data
 
-Initial examples and tests will use synthetic logs containing no real
+The examples and test fixtures use synthetic logs containing no real
 personal or confidential information.
+
+- `examples/sample.jsonl`: valid records for basic usage.
+- `examples/mixed.jsonl`: deliberately malformed records alongside valid input
+  for diagnostic demonstrations.
+
+Data minimization and redaction are not yet implemented. Diagnostics can include
+source log content, so avoid publishing captured output containing sensitive data.
 
 ## License
 
-MIT. See LICENSE.
+MIT. See [LICENSE](LICENSE).
