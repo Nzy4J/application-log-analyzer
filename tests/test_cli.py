@@ -115,7 +115,7 @@ class TestMain(unittest.TestCase):
             '{"timestamp":"2026-11-20T14:01:00Z","level":"ERROR","service":"checkout","message":"Order failed"}\n'
             '{"timestamp":"2026-11-20T14:02:00Z","level":"ERROR","service":"payments","message":"Payment failed"}\n'
         )
-        expected = "Matching records: 3\nBy level:\n  ERROR: 2\n  INFO: 1\nBy service:\n  checkout: 1\n  payments: 2\n"
+        expected = "Matching records: 3\nBy level:\n  ERROR: 2\n  INFO: 1\nBy service:\n  checkout: 1\n  payments: 2\nBy message:\n  Order failed: 1\n  Payment failed: 1\n  Request received: 1\n"
         with TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "logs.jsonl"
             file_path.write_text(content, encoding="utf-8")
@@ -136,7 +136,7 @@ class TestMain(unittest.TestCase):
             '{"timestamp":"2026-11-20T14:01:00Z","level":"ERROR","service":"checkout","message":"Order failed"}\n'
             '{"timestamp":"2026-11-20T14:02:00Z","level":"ERROR","service":"payments","message":"Payment failed"}\n'
         )
-        expected = "Matching records: 2\nBy level:\n  ERROR: 2\nBy service:\n  checkout: 1\n  payments: 1\n"
+        expected = "Matching records: 2\nBy level:\n  ERROR: 2\nBy service:\n  checkout: 1\n  payments: 1\nBy message:\n  Order failed: 1\n  Payment failed: 1\n"
         with TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "logs.jsonl"
             file_path.write_text(content, encoding="utf-8")
@@ -157,7 +157,7 @@ class TestMain(unittest.TestCase):
             '{"timestamp":"2026-11-20T14:01:00Z","level":"ERROR","service":"checkout","message":"Order failed"}\n'
             '{"timestamp":"2026-11-20T14:02:00Z","level":"ERROR","service":"payments","message":"Payment failed"}\n'
         )
-        expected = "Matching records: 2\nBy level:\n  ERROR: 1\n  INFO: 1\nBy service:\n  payments: 2\n"
+        expected = "Matching records: 2\nBy level:\n  ERROR: 1\n  INFO: 1\nBy service:\n  payments: 2\nBy message:\n  Payment failed: 1\n  Request received: 1\n"
         with TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "logs.jsonl"
             file_path.write_text(content, encoding="utf-8")
@@ -178,7 +178,7 @@ class TestMain(unittest.TestCase):
             '{"timestamp":"2026-11-20T14:01:00Z","level":"ERROR","service":"checkout","message":"Order failed"}\n'
             '{"timestamp":"2026-11-20T14:02:00Z","level":"ERROR","service":"payments","message":"Payment failed"}\n'
         )
-        expected = "Matching records: 1\nBy level:\n  ERROR: 1\nBy service:\n  payments: 1\n"
+        expected = "Matching records: 1\nBy level:\n  ERROR: 1\nBy service:\n  payments: 1\nBy message:\n  Payment failed: 1\n"
         with TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "logs.jsonl"
             file_path.write_text(content, encoding="utf-8")
@@ -199,7 +199,7 @@ class TestMain(unittest.TestCase):
             '{"timestamp":"2026-11-20T14:01:00Z","level":"ERROR","service":"checkout","message":"Order failed"}\n'
             '{"timestamp":"2026-11-20T14:02:00Z","level":"ERROR","service":"payments","message":"Payment failed"}\n'
         )
-        expected = "Matching records: 0\nBy level:\nBy service:\n"
+        expected = "Matching records: 0\nBy level:\nBy service:\nBy message:\n"
         with TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "logs.jsonl"
             file_path.write_text(content, encoding="utf-8")
@@ -216,7 +216,7 @@ class TestMain(unittest.TestCase):
 
     def test_empty_file(self):
         content = ""
-        expected = "Matching records: 0\nBy level:\nBy service:\n"
+        expected = "Matching records: 0\nBy level:\nBy service:\nBy message:\n"
         with TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "logs.jsonl"
             file_path.write_text(content, encoding="utf-8")
@@ -233,7 +233,7 @@ class TestMain(unittest.TestCase):
 
     def test_invalid_record(self):
         content = ('{}\n')
-        out_expected = "Matching records: 0\nBy level:\nBy service:\n"
+        out_expected = "Matching records: 0\nBy level:\nBy service:\nBy message:\n"
         with TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "logs.jsonl"
             file_path.write_text(content, encoding="utf-8")
@@ -254,7 +254,7 @@ class TestMain(unittest.TestCase):
             '{}\n'
             '{"timestamp":"2026-11-20T14:00:00Z","level":"ERROR","service":"payments","message":"Payment failed"}\n'
         )
-        out_expected = "Matching records: 1\nBy level:\n  ERROR: 1\nBy service:\n  payments: 1\n"
+        out_expected = "Matching records: 1\nBy level:\n  ERROR: 1\nBy service:\n  payments: 1\nBy message:\n  Payment failed: 1\n"
         with TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "logs.jsonl"
             file_path.write_text(content, encoding="utf-8")
@@ -275,7 +275,7 @@ class TestMain(unittest.TestCase):
             '{}\n'
             '{"timestamp":"2026-11-20T14:00:00Z","level":"ERROR","service":"payments","message":"Payment failed"}\n'
         )
-        out_expected = "Matching records: 0\nBy level:\nBy service:\n"
+        out_expected = "Matching records: 0\nBy level:\nBy service:\nBy message:\n"
         with TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "logs.jsonl"
             file_path.write_text(content, encoding="utf-8")
@@ -324,3 +324,35 @@ class TestMain(unittest.TestCase):
             self.assertIn(err_expected, stderr_value)
             self.assertIn("utf-8", stderr_value)
             self.assertEqual(out_expected, stdout_value)
+
+    def test_messages_sorted_by_frequency_then_name(self):
+        content = (
+            '{"timestamp":"2026-11-20T14:00:00Z","level":"ERROR","service":"api","message":"Beta"}\n'
+            '{"timestamp":"2026-11-20T14:01:00Z","level":"ERROR","service":"api","message":"Alpha"}\n'
+            '{"timestamp":"2026-11-20T14:02:00Z","level":"ERROR","service":"api","message":"Zulu"}\n'
+            '{"timestamp":"2026-11-20T14:03:00Z","level":"ERROR","service":"api","message":"Zulu"}\n'
+        )
+        out_expected = (
+            "Matching records: 4\n"
+            "By level:\n"
+            "  ERROR: 4\n"
+            "By service:\n"
+            "  api: 4\n"
+            "By message:\n"
+            "  Zulu: 2\n"
+            "  Alpha: 1\n"
+            "  Beta: 1\n"
+        )
+        with TemporaryDirectory() as tmpdir:
+            file_path = Path(tmpdir) / "logs.jsonl"
+            file_path.write_text(content, encoding="utf-8")
+            stdout_stream = StringIO()
+            stderr_stream = StringIO()
+            with redirect_stdout(stdout_stream):
+                with redirect_stderr(stderr_stream):
+                    status = main([str(file_path)])
+            stdout_value = stdout_stream.getvalue()
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(status, 0)
+            self.assertEqual(stdout_value, out_expected)
+            self.assertEqual(stderr_value, "")
