@@ -1,5 +1,6 @@
 """Provide the command-line interface for the application log analyzer."""
 
+
 import argparse
 import sys
 from logtool.parser import read_lines
@@ -16,6 +17,12 @@ def build_parser():
     return parser
 
 
+def message_sort_key(item):
+    """Return a sorting key for descending count and alphabetical message."""
+    message, count = item
+    return (-count, message)
+
+
 def main(argv=None):
     """Run the command-line interface with supplied or process arguments."""
     parser = build_parser()
@@ -30,15 +37,19 @@ def main(argv=None):
         print(f"{args.path}:{line_number}: {message}", file=sys.stderr)
 
     filtered_records = filter_records(records, level=args.level, service=args.service)
-    level_counts, service_counts = summarize_records(filtered_records)
+    summary = summarize_records(filtered_records)
     print("Matching records:", len(filtered_records))
     print("By level:")
-    for level, count in sorted(level_counts.items()):
+    for level, count in sorted(summary["levels"].items()):
         print(f"  {level}: {count}")
 
     print("By service:")
-    for service, count in sorted(service_counts.items()):
+    for service, count in sorted(summary["services"].items()):
         print(f"  {service}: {count}")
+
+    print("By message:")
+    for message, count in sorted(summary["messages"].items(), key=message_sort_key):
+        print(f"  {message}: {count}")
 
     if errors:
         return 1

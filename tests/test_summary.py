@@ -1,4 +1,4 @@
-"""Test counts of validated application log records by level and service."""
+"""Test counts of validated log records by level, service, and exact message."""
 
 import unittest
 import copy
@@ -11,17 +11,21 @@ class TestSummarizeRecords(unittest.TestCase):
         records = []
         expected_levels = {}
         expected_services = {}
-        levels, services = summarize_records(records)
-        self.assertEqual(levels, expected_levels)
-        self.assertEqual(services, expected_services)
+        expected_messages = {}
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
 
     def test_single_record(self):
         records = [(1, {"timestamp":"2026-11-20T14:00:10Z","level":"ERROR","service":"checkout","message":"Order processing failed"})]
         expected_levels = {"ERROR": 1}
         expected_services = {"checkout": 1}
-        levels, services = summarize_records(records)
-        self.assertEqual(levels, expected_levels)
-        self.assertEqual(services, expected_services)
+        expected_messages = {"Order processing failed": 1}
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
 
     def test_mixed_records(self):
         records = [
@@ -32,9 +36,11 @@ class TestSummarizeRecords(unittest.TestCase):
         ]
         expected_levels = {"INFO": 2, "ERROR": 2}
         expected_services = {"checkout": 2, "payments": 2}
-        levels, services = summarize_records(records)
-        self.assertEqual(levels, expected_levels)
-        self.assertEqual(services, expected_services)
+        expected_messages = {"Test message": 4}
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
 
     def test_repeated_category(self):
         records = [
@@ -44,9 +50,11 @@ class TestSummarizeRecords(unittest.TestCase):
         ]
         expected_levels = {"WARN": 3}
         expected_services = {"auth": 3}
-        levels, services = summarize_records(records)
-        self.assertEqual(levels, expected_levels)
-        self.assertEqual(services, expected_services)
+        expected_messages = {"Test message": 3}
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
 
     def test_all_levels(self):
         records = [
@@ -58,9 +66,11 @@ class TestSummarizeRecords(unittest.TestCase):
         ]
         expected_levels = {"DEBUG": 1, "INFO": 1, "WARN": 1, "ERROR": 1, "CRITICAL": 1}
         expected_services = {"api": 5}
-        levels, services = summarize_records(records)
-        self.assertEqual(levels, expected_levels)
-        self.assertEqual(services, expected_services)
+        expected_messages = {"Test message": 5}
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
 
     def test_uneven_counts(self):
         records = [
@@ -72,9 +82,17 @@ class TestSummarizeRecords(unittest.TestCase):
         ]
         expected_levels = {"INFO": 3, "ERROR": 2}
         expected_services = {"checkout": 4, "payments": 1}
-        levels, services = summarize_records(records)
-        self.assertEqual(levels, expected_levels)
-        self.assertEqual(services, expected_services)
+        expected_messages = {
+            "Request received": 1,
+            "Order validated": 1,
+            "Payment requested": 1,
+            "Order processing failed": 1,
+            "Payment declined": 1
+        }
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
 
     def test_case_sensitive_services(self):
         records = [
@@ -84,9 +102,15 @@ class TestSummarizeRecords(unittest.TestCase):
         ]
         expected_levels = {"INFO": 3}
         expected_services = {"api": 1, "API": 2}
-        levels, services = summarize_records(records)
-        self.assertEqual(levels, expected_levels)
-        self.assertEqual(services, expected_services)
+        expected_messages = {
+            "Request received": 1,
+            "Request processed": 1,
+            "Response sent": 1
+        }
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
 
     def test_duplicate_records_counted(self):
         record = {
@@ -101,9 +125,11 @@ class TestSummarizeRecords(unittest.TestCase):
         ]
         expected_levels = {"WARN": 2}
         expected_services = {"auth": 2}
-        levels, services = summarize_records(records)
-        self.assertEqual(levels, expected_levels)
-        self.assertEqual(services, expected_services)
+        expected_messages = {"Login attempt rejected": 2}
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
 
     def test_preserves_input(self):
         records = [
@@ -126,6 +152,54 @@ class TestSummarizeRecords(unittest.TestCase):
         filtered_records = filter_records(records, level="ERROR")
         expected_levels = {"ERROR": 2}
         expected_services = {"checkout": 1, "payments": 1}
-        levels, services = summarize_records(filtered_records)
-        self.assertEqual(levels, expected_levels)
-        self.assertEqual(services, expected_services)
+        expected_messages = {"Test message": 2}
+        summary = summarize_records(filtered_records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
+
+    def test_message_case_sensitive(self):
+        records = [
+            (1, {"timestamp": "2026-11-20T14:00:00Z","level": "ERROR","service": "payments","message": "Timeout"}),
+            (2, {"timestamp": "2026-11-20T14:01:00Z","level": "ERROR","service": "payments","message": "timeout"}),
+        ]
+        expected_levels = {"ERROR": 2}
+        expected_services = {"payments": 2}
+        expected_messages = {"Timeout": 1, "timeout": 1}
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
+
+    def test_message_whitespace_preserved(self):
+        records = [
+            (1, {"timestamp": "2026-11-20T14:00:00Z","level": "ERROR","service": "payments","message": "Timeout"}),
+            (2, {"timestamp": "2026-11-20T14:01:00Z","level": "ERROR","service": "payments","message": " Timeout"}),
+            (3, {"timestamp": "2026-11-20T14:02:00Z","level": "ERROR","service": "orders","message": "Timeout "}),
+        ]
+        expected_levels = {"ERROR": 3}
+        expected_services = {"payments": 2, "orders": 1}
+        expected_messages = {"Timeout": 1, " Timeout": 1, "Timeout ": 1}
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
+
+    def test_message_groups_across_contexts(self):
+        records = [
+            (1, {"timestamp": "2026-11-20T14:00:00Z","level": "ERROR","service": "payments","message": "Timeout"}),
+            (2, {"timestamp": "2026-11-20T14:01:00Z","level": "WARN","service": "auth","message": "Timeout"}),
+        ]
+        expected_levels = {"ERROR": 1, "WARN": 1}
+        expected_services = {"payments": 1, "auth": 1}
+        expected_messages = {"Timeout": 2}
+        summary = summarize_records(records)
+        self.assertEqual(summary["levels"], expected_levels)
+        self.assertEqual(summary["services"], expected_services)
+        self.assertEqual(summary["messages"], expected_messages)
+
+    def test_summary_has_named_groups(self):
+        records = []
+        expected_summary = {"levels": {}, "services": {}, "messages": {}}
+        summary = summarize_records(records)
+        self.assertEqual(summary, expected_summary)

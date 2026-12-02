@@ -5,10 +5,10 @@ A Python command-line tool for validating, filtering, and summarizing structured
 ## Status
 
 Under development. JSON Lines reading, record validation, level and service
-filtering, summaries, and a command-line interface are implemented.
+filtering, summaries by level, service, and exact message, and a command-line
+interface are implemented.
 
-The current suite contains 63 automated tests. Summaries count records by
-level and service; grouping by exact message remains planned.
+The current suite contains 68 automated tests.
 
 ## Goal
 
@@ -23,8 +23,6 @@ targeted filtering, and summaries of matching records.
 - Summarize matching records by severity, service, and exact message.
 - Include synthetic sample logs and automated tests.
 - Document setup, usage, and known limitations.
-
-This milestone is not yet complete. Exact-message summaries remain outstanding.
 
 ## Input format
 
@@ -81,6 +79,12 @@ By level:
 By service:
   checkout: 3
   payments: 3
+By message:
+  Payment provider timeout: 2
+  Order processing failed: 1
+  Order submitted: 1
+  Payment provider connection restored: 1
+  Payment retry scheduled: 1
 ```
 
 Filter by level:
@@ -112,6 +116,10 @@ Quote paths or service names containing spaces.
 - Omitting a filter leaves that field unrestricted.
 - Summaries count only matching valid records.
 - Level and service groups are printed alphabetically.
+- Identical message strings are counted together across the selected records,
+  regardless of their service or level.
+- Message grouping preserves capitalization and whitespace without normalization.
+- Message groups are printed by descending count, then alphabetically for ties.
 - Empty files and filters with no matches produce a zero total and empty
   category sections.
 
@@ -181,7 +189,9 @@ Tests cover:
 - Blank lines, physical line numbers, and continued processing after invalid records.
 - File-opening and UTF-8 decoding failures.
 - Individual and combined filters, exact matching, and input preservation.
-- Level and service counts, duplicate records, and filtered summaries.
+- Level, service, and exact-message counts, duplicate records, and filtered summaries.
+- Case and whitespace distinctions in messages, grouping across services and levels,
+  and message output ordered by descending frequency with alphabetical tie-breaking.
 - CLI arguments, help, summary formatting, stdout/stderr separation, and return statuses.
 
 CLI file-processing tests create temporary files rather than depending on
@@ -192,7 +202,8 @@ the example files.
 - Only UTF-8 JSON Lines input is supported.
 - Valid records and diagnostics are collected in memory; this is not a
   bounded-memory streaming implementation.
-- Summaries group by level and service, without exact-message grouping.
+- Near-identical messages are not combined. Differences in capitalization,
+  whitespace, IDs, or other changing values create separate message groups.
 - The CLI prints summaries rather than individual matching records.
 - File-level reading or decoding failures prevent a summary from being produced.
 - Automated checks with GitHub Actions have not yet been configured.
@@ -201,7 +212,6 @@ the example files.
 
 ## Planned extensions
 
-- Exact-message summaries.
 - Additional input formats, beginning with CSV.
 - Expanded edge-case tests and automated checks with GitHub Actions.
 - PostgreSQL storage and reporting.
@@ -217,8 +227,9 @@ personal or confidential information.
 - `examples/mixed.jsonl`: deliberately malformed records alongside valid input
   for diagnostic demonstrations.
 
-Data minimization and redaction are not yet implemented. Diagnostics can include
-source log content, so avoid publishing captured output containing sensitive data.
+Data minimization and redaction are not yet implemented. Messages in summaries
+and diagnostics can include source log content, so avoid publishing captured
+output containing sensitive data.
 
 ## License
 
