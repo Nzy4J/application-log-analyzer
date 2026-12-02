@@ -4,11 +4,13 @@ A Python command-line tool for validating, filtering, and summarizing structured
 
 ## Status
 
-Under development. JSON Lines reading, record validation, level and service
-filtering, summaries by level, service, and exact message, and a command-line
-interface are implemented.
+The initial release, [v0.1.0](https://github.com/Nzy4J/application-log-analyzer/releases/tag/v0.1.0),
+includes JSON Lines reading, record validation, level and service filtering,
+summaries by level, service, and exact message, and a command-line interface.
 
-The current suite contains 68 automated tests.
+The current suite contains 68 automated tests. On the main branch, GitHub
+Actions runs the suite on pushes and pull requests using Python 3.12 on Ubuntu.
+The workflow was added after v0.1.0.
 
 ## Goal
 
@@ -16,6 +18,8 @@ Make structured application logs easier to inspect through clear diagnostics,
 targeted filtering, and summaries of matching records.
 
 ## First milestone: v0.1.0
+
+The initial release implements:
 
 - Read a JSON Lines file containing application log records.
 - Validate required fields and report malformed records with line numbers.
@@ -38,7 +42,9 @@ See [the input format specification](docs/input-format.md) for full validation r
 
 ## Development setup
 
-Development and testing currently use Python 3.12.3 on WSL Ubuntu.
+Local development and testing use Python 3.12.3 on WSL Ubuntu.
+Automated tests also run on Python 3.12 using GitHub's Ubuntu runner.
+
 The code and tests use only the Python standard library.
 
 Clone the repository and enter its root directory:
@@ -197,6 +203,23 @@ Tests cover:
 CLI file-processing tests create temporary files rather than depending on
 the example files.
 
+### Automated checks
+
+GitHub Actions runs the complete test suite on pushes and pull requests,
+using Python 3.12 on an Ubuntu runner.
+
+The workflow checks out the repository, configures Python, sets
+`PYTHONPATH=src`, and runs:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+View results in the repository's [Actions tab](https://github.com/Nzy4J/application-log-analyzer/actions)
+or in a pull request's checks.
+
+The workflow is defined in [tests.yml](.github/workflows/tests.yml).
+
 ## Current limitations
 
 - Only UTF-8 JSON Lines input is supported.
@@ -206,14 +229,15 @@ the example files.
   whitespace, IDs, or other changing values create separate message groups.
 - The CLI prints summaries rather than individual matching records.
 - File-level reading or decoding failures prevent a summary from being produced.
-- Automated checks with GitHub Actions have not yet been configured.
-- The documented commands have been verified on Python 3.12.3 with WSL Ubuntu;
-  other environments have not yet been verified.
+- Run from source; no installable package or standalone executable is provided.
+- Local development has been verified on Python 3.12.3 with WSL Ubuntu.
+  Automated tests also run on Python 3.12 using GitHub's Ubuntu runner.
+  Other Python versions and operating systems have not yet been verified.
 
 ## Planned extensions
 
 - Additional input formats, beginning with CSV.
-- Expanded edge-case tests and automated checks with GitHub Actions.
+- Expanded edge-case tests and broader Python and operating-system coverage.
 - PostgreSQL storage and reporting.
 - Docker and Compose setup.
 - Configurable data minimization and retention controls.
