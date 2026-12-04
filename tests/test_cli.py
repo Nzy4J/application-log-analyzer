@@ -18,6 +18,7 @@ class TestBuildParser(unittest.TestCase):
         self.assertEqual(args.path, "examples/mixed.jsonl")
         self.assertIsNone(args.level)
         self.assertIsNone(args.service)
+        self.assertEqual(args.format, "jsonl")
 
     def test_level_filter(self):
         parser = build_parser()
@@ -106,6 +107,42 @@ class TestBuildParser(unittest.TestCase):
         self.assertIn("--service", stdout_value)
         self.assertIn("path", stdout_value)
         self.assertEqual(stderr_value, "")
+        self.assertIn("--format", stdout_value)
+
+    def test_explicit_jsonl_format(self):
+        parser = build_parser()
+        args = parser.parse_args(["examples/sample.jsonl", "--format", "jsonl"])
+        self.assertEqual(args.path, "examples/sample.jsonl")
+        self.assertEqual(args.format, "jsonl")
+
+    def test_csv_format(self):
+        parser = build_parser()
+        args = parser.parse_args(["examples/sample.csv", "--format", "csv"])
+        self.assertEqual(args.path, "examples/sample.csv")
+        self.assertEqual(args.format, "csv")
+
+    def test_invalid_format(self):
+        parser = build_parser()
+        stderr_stream = StringIO()
+        with redirect_stderr(stderr_stream):
+            with self.assertRaises(SystemExit) as caught:
+                parser.parse_args(["examples/sample.jsonl", "--format", "xml"])
+        stream_value = stderr_stream.getvalue()
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("invalid choice", stream_value)
+        self.assertIn("xml", stream_value)
+
+    def test_format_requires_value(self):
+        parser = build_parser()
+        stderr_stream = StringIO()
+        with redirect_stderr(stderr_stream):
+            with self.assertRaises(SystemExit) as caught:
+                parser.parse_args(["examples/sample.jsonl", "--format"])
+        stream_value = stderr_stream.getvalue()
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("argument --format: expected one argument", stream_value)
+
+
 
 
 class TestMain(unittest.TestCase):
@@ -356,3 +393,154 @@ class TestMain(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertEqual(stdout_value, out_expected)
             self.assertEqual(stderr_value, "")
+
+    def test_csv_valid_file(self):
+        csv_content = (
+            "timestamp,level,service,message\n"
+            "2026-11-20T14:00:00Z,INFO,payments,Request received\n"
+            "2026-11-20T14:01:00Z,ERROR,checkout,Order failed\n"
+            "2026-11-20T14:02:00Z,ERROR,payments,Payment failed\n"
+        )
+        out_expected = (
+            "Matching records: 3\n"
+            "By level:\n"
+            "  ERROR: 2\n"
+            "  INFO: 1\n"
+            "By service:\n"
+            "  checkout: 1\n"
+            "  payments: 2\n"
+            "By message:\n"
+            "  Order failed: 1\n"
+            "  Payment failed: 1\n"
+            "  Request received: 1\n"
+        )
+        with TemporaryDirectory() as tmpdir:
+            file_path = Path(tmpdir) / "logs.csv"
+            file_path.write_text(csv_content, encoding="utf-8")
+            stdout_stream = StringIO()
+            stderr_stream = StringIO()
+            with redirect_stdout(stdout_stream):
+                with redirect_stderr(stderr_stream):
+                    status = main([str(file_path), "--format", "csv"])
+            stdout_value = stdout_stream.getvalue()
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(status, 0)
+            self.assertEqual(stdout_value, out_expected)
+            self.assertEqual(stderr_value, "")
+
+    def test_csv_both_filters(self):
+        csv_content = (
+            "timestamp,level,service,message\n"
+            "2026-11-20T14:00:00Z,INFO,payments,Request received\n"
+            "2026-11-20T14:01:00Z,ERROR,checkout,Order failed\n"
+            "2026-11-20T14:02:00Z,ERROR,payments,Payment failed\n"
+        )
+        out_expected = (
+            "Matching records: 1\n"
+            "By level:\n"
+            "  ERROR: 1\n"
+            "By service:\n"
+            "  payments: 1\n"
+            "By message:\n"
+            "  Payment failed: 1\n"
+        )
+        with TemporaryDirectory() as tmpdir:
+            file_path = Path(tmpdir) / "logs.csv"
+            file_path.write_text(csv_content, encoding="utf-8")
+            stdout_stream = StringIO()
+            stderr_stream = StringIO()
+            with redirect_stdout(stdout_stream):
+                with redirect_stderr(stderr_stream):
+                    status = main([str(file_path), "--format", "csv", "--level", "ERROR", "--service", "payments"])
+            stdout_value = stdout_stream.getvalue()
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(status, 0)
+            self.assertEqual(stdout_value, out_expected)
+            self.assertEqual(stderr_value, "")
+
+    def test_csv_invalid_header(self):
+        csv_content = "timestamp,level,service\n"
+        out_expected = (
+            "Matching records: 0\n"
+            "By level:\n"
+            "By service:\n"
+            "By message:\n"
+        )
+        with TemporaryDirectory() as tmpdir:
+            file_path = Path(tmpdir) / "logs.csv"
+            file_path.write_text(csv_content, encoding="utf-8")
+            err_expected = f"{file_path}:1: Missing CSV column: message\n"
+            stdout_stream = StringIO()
+            stderr_stream = StringIO()
+            with redirect_stdout(stdout_stream):
+                with redirect_stderr(stderr_stream):
+                    status = main([str(file_path), "--format", "csv"])
+            stdout_value = stdout_stream.getvalue()
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(status, 1)
+            self.assertEqual(stdout_value, out_expected)
+            self.assertEqual(stderr_value, err_expected)
+
+    def test_csv_validation_error_continues(self):
+        csv_content = (
+            "timestamp,level,service,message\n"
+            "2026-11-20T14:00:00Z,ERROR,payments,   \n"
+            "2026-11-20T14:01:00Z,INFO,payments,Recovered\n"
+        )
+        out_expected = (
+            "Matching records: 1\n"
+            "By level:\n"
+            "  INFO: 1\n"
+            "By service:\n"
+            "  payments: 1\n"
+            "By message:\n"
+            "  Recovered: 1\n"
+        )
+        with TemporaryDirectory() as tmpdir:
+            file_path = Path(tmpdir) / "logs.csv"
+            file_path.write_text(csv_content, encoding="utf-8")
+            err_expected = f"{file_path}:2: Field message must contain a non-whitespace character\n"
+            stdout_stream = StringIO()
+            stderr_stream = StringIO()
+            with redirect_stdout(stdout_stream):
+                with redirect_stderr(stderr_stream):
+                    status = main([str(file_path), "--format", "csv"])
+            stdout_value = stdout_stream.getvalue()
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(status, 1)
+            self.assertEqual(stdout_value, out_expected)
+            self.assertEqual(stderr_value, err_expected)
+
+    def test_explicit_jsonl_valid_file(self):
+        content = (
+            '{"timestamp":"2026-11-20T14:00:00Z","level":"INFO","service":"payments","message":"Request received"}\n'
+            '{"timestamp":"2026-11-20T14:01:00Z","level":"ERROR","service":"checkout","message":"Order failed"}\n'
+            '{"timestamp":"2026-11-20T14:02:00Z","level":"ERROR","service":"payments","message":"Payment failed"}\n'
+        )
+        out_expected = (
+            "Matching records: 3\n"
+            "By level:\n"
+            "  ERROR: 2\n"
+            "  INFO: 1\n"
+            "By service:\n"
+            "  checkout: 1\n"
+            "  payments: 2\n"
+            "By message:\n"
+            "  Order failed: 1\n"
+            "  Payment failed: 1\n"
+            "  Request received: 1\n"
+        )
+        err_expected = ""
+        with TemporaryDirectory() as tmpdir:
+            file_path = Path(tmpdir) / "logs.jsonl"
+            file_path.write_text(content, encoding="utf-8")
+            stdout_stream = StringIO()
+            stderr_stream = StringIO()
+            with redirect_stdout(stdout_stream):
+                with redirect_stderr(stderr_stream):
+                    status = main([str(file_path), "--format", "jsonl"])
+            stdout_value = stdout_stream.getvalue()
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(status, 0)
+            self.assertEqual(stdout_value, out_expected)
+            self.assertEqual(stderr_value, err_expected)

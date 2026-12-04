@@ -1,0 +1,7 @@
+timestamp,level,service,message
+2026-11-20T14:00:00Z,INFO,checkout,Order submitted
+2026-11-20T14:00:02Z,ERROR,payments,Payment provider timeout
+2026-11-20T14:00:05Z,ERROR,payments,Payment provider timeout
+2026-11-20T14:00:08Z,WARN,checkout,Payment retry scheduled
+2026-11-20T14:00:10Z,ERROR,checkout,Order processing failed
+2026-11-20T14:00:12Z,INFO,payments,Payment provider connection restored

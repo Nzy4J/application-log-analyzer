@@ -4,13 +4,16 @@ A Python command-line tool for validating, filtering, and summarizing structured
 
 ## Status
 
-The initial release, [v0.1.0](https://github.com/Nzy4J/application-log-analyzer/releases/tag/v0.1.0),
-includes JSON Lines reading, record validation, level and service filtering,
-summaries by level, service, and exact message, and a command-line interface.
+The current development version supports UTF-8 JSON Lines and CSV input,
+shared record validation, exact level and service filters, and summaries
+by level, service, and exact message.
 
-The current suite contains 68 automated tests. On the main branch, GitHub
-Actions runs the suite on pushes and pull requests using Python 3.12 on Ubuntu.
-The workflow was added after v0.1.0.
+The current suite contains 97 automated tests. GitHub Actions runs the
+suite on pushes and pull requests using Python 3.12 on Ubuntu.
+
+The initial release, [v0.1.0](https://github.com/Nzy4J/application-log-analyzer/releases/tag/v0.1.0),
+supports JSON Lines input. CSV support and the automated GitHub Actions
+workflow were added after that release.
 
 ## Goal
 
@@ -19,31 +22,37 @@ targeted filtering, and summaries of matching records.
 
 ## First milestone: v0.1.0
 
-The initial release implements:
+The initial release includes:
 
-- Read a JSON Lines file containing application log records.
-- Validate required fields and report malformed records with line numbers.
-- Filter records by severity and service.
-- Summarize matching records by severity, service, and exact message.
-- Include synthetic sample logs and automated tests.
-- Document setup, usage, and known limitations.
+- JSON Lines reading and required-field validation.
+- Diagnostics for malformed records, with physical source line numbers.
+- Continued processing after invalid records.
+- Exact level and service filtering.
+- Summaries by level, service, and exact message.
+- Synthetic sample logs and automated tests.
+- Setup, usage, and limitations documentation.
 
-## Input format
+## Input formats
 
-Input must be UTF-8 JSON Lines: one JSON object per nonblank line.
+Both formats require `timestamp`, `level`, `service`, and `message` fields.
+Supported levels are `DEBUG`, `INFO`, `WARN`, `ERROR`, and `CRITICAL`.
 
-Each record requires string values for `timestamp`, `level`, `service`, and
-`message`. Supported levels are `DEBUG`, `INFO`, `WARN`, `ERROR`, and `CRITICAL`.
+- JSON Lines: one JSON object per nonblank line.
+- CSV: comma-separated records with a required header. Quoted commas,
+  escaped quotes, and multiline fields are supported.
 
-Blank lines are ignored. Invalid records are reported using their physical
-source line numbers, and processing continues with subsequent records.
+Values are preserved without trimming or case normalization.
 
-See [the input format specification](docs/input-format.md) for full validation rules.
+JSON Lines is the default. Select CSV explicitly with `--format csv`.
+The file extension does not select the reader.
+
+See [the input format specification](docs/input-format.md) for full rules
+and error-handling behavior.
 
 ## Development setup
 
 Local development and testing use Python 3.12.3 on WSL Ubuntu.
-Automated tests also run on Python 3.12 using GitHub's Ubuntu runner.
+The automated workflow uses Python 3.12 on GitHub's Ubuntu runner.
 
 The code and tests use only the Python standard library.
 
@@ -68,13 +77,25 @@ Display help:
 PYTHONPATH=src python3 -m logtool.cli --help
 ```
 
-Summarize all valid records in the sample file:
+Summarize the JSON Lines sample:
 
 ```bash
 PYTHONPATH=src python3 -m logtool.cli examples/sample.jsonl
 ```
 
-Expected output:
+Select JSON Lines explicitly:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli examples/sample.jsonl --format jsonl
+```
+
+Summarize the equivalent CSV sample:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli examples/sample.csv --format csv
+```
+
+Both sample files contain the same six records and produce:
 
 ```text
 Matching records: 6
@@ -111,7 +132,25 @@ Apply both filters:
 PYTHONPATH=src python3 -m logtool.cli examples/sample.jsonl --level ERROR --service payments
 ```
 
-Replace `examples/sample.jsonl` with the path to your own compatible file.
+The same filters work with CSV:
+
+```bash
+PYTHONPATH=src python3 -m logtool.cli examples/sample.csv --format csv --level ERROR --service payments
+```
+
+Expected output for either combined-filter command:
+
+```text
+Matching records: 2
+By level:
+  ERROR: 2
+By service:
+  payments: 2
+By message:
+  Payment provider timeout: 2
+```
+
+Replace the sample path with your own compatible file.
 Quote paths or service names containing spaces.
 
 ### Filtering and summaries
@@ -126,33 +165,44 @@ Quote paths or service names containing spaces.
   regardless of their service or level.
 - Message grouping preserves capitalization and whitespace without normalization.
 - Message groups are printed by descending count, then alphabetically for ties.
-- Empty files and filters with no matches produce a zero total and empty
-  category sections.
+- No matches produce a zero total and empty category sections.
+- Empty JSON Lines files and valid CSV files containing only a header
+  also produce a zero total without errors.
+- Empty CSV files are invalid because a header is required.
 
 ### Diagnostics
 
 Summaries are written to standard output (stdout). Diagnostics are written
 to standard error (stderr).
 
-Invalid-record diagnostics use this format:
+Record and header diagnostics use this format:
 
 ```text
 path:line_number: message
 ```
 
-For example, a record missing its timestamp on line 1 produces:
+Examples:
 
 ```text
 logs.jsonl:1: Missing field: timestamp
+logs.csv:1: Missing CSV column: message
+logs.csv:2: Field message must contain a non-whitespace character
 ```
 
-Filters do not hide invalid-record diagnostics. Valid records are still
-summarized when other records are malformed.
+JSON Lines diagnostics identify the physical source line. CSV diagnostics
+identify the starting physical line of the record, which may span multiple lines.
+
+Filters do not hide diagnostics. Invalid data records are skipped, and
+processing continues when record boundaries remain usable.
+
+CSV header errors stop processing. A CSV parsing error detected by the reader
+also stops processing, retaining valid records and diagnostics already collected.
+The CLI summarizes any retained valid records, or prints a zero-record summary.
 
 File-opening, reading, or UTF-8 decoding failures produce a file-level
 diagnostic and no summary.
 
-To try the deliberately malformed example:
+To try the deliberately malformed JSON Lines example:
 
 ```bash
 PYTHONPATH=src python3 -m logtool.cli examples/mixed.jsonl
@@ -162,8 +212,8 @@ PYTHONPATH=src python3 -m logtool.cli examples/mixed.jsonl
 
 | Status | Meaning |
 |---|---|
-| `0` | Processing completed without invalid records or file errors. Empty files and no matches also return `0`. |
-| `1` | Invalid records were encountered, or the file could not be read or decoded. |
+| `0` | Processing completed without input errors. No matches, empty JSON Lines files, and valid header-only CSV files also return `0`. |
+| `1` | Invalid records, CSV header or parsing errors, or file-reading/decoding failures were encountered. |
 | `2` | Command-line arguments were invalid. |
 
 Requesting `--help` exits with status `0`.
@@ -171,7 +221,7 @@ Requesting `--help` exits with status `0`.
 In Bash, inspect the exit status immediately after running a command:
 
 ```bash
-PYTHONPATH=src python3 -m logtool.cli examples/sample.jsonl
+PYTHONPATH=src python3 -m logtool.cli examples/sample.csv --format csv
 echo $?
 ```
 
@@ -189,18 +239,27 @@ Run only the CLI tests:
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_cli.py' -v
 ```
 
+Run only the CSV reader tests:
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_csv_parser.py' -v
+```
+
 Tests cover:
 
 - Required-field, level, and timestamp validation.
 - Blank lines, physical line numbers, and continued processing after invalid records.
 - File-opening and UTF-8 decoding failures.
+- CSV header validation, reordered columns, and additional columns.
+- CSV field counts, quoted commas, escaped quotes, and multiline messages.
+- Whitespace preservation and retained results after CSV parsing failures.
 - Individual and combined filters, exact matching, and input preservation.
 - Level, service, and exact-message counts, duplicate records, and filtered summaries.
-- Case and whitespace distinctions in messages, grouping across services and levels,
-  and message output ordered by descending frequency with alphabetical tie-breaking.
-- CLI arguments, help, summary formatting, stdout/stderr separation, and return statuses.
+- Case and whitespace distinctions in messages and grouping across services and levels.
+- Message output ordered by descending frequency with alphabetical tie-breaking.
+- CLI arguments, format selection, help, output formatting, diagnostics, and exit statuses.
 
-CLI file-processing tests create temporary files rather than depending on
+File-processing tests create temporary files rather than depending on
 the example files.
 
 ### Automated checks
@@ -222,21 +281,26 @@ The workflow is defined in [tests.yml](.github/workflows/tests.yml).
 
 ## Current limitations
 
-- Only UTF-8 JSON Lines input is supported.
+- Only UTF-8 JSON Lines and comma-separated CSV input are supported.
+- Input format selection is explicit; filename extensions are not inspected.
+- CSV requires a header. Alternative delimiters and automatic dialect detection
+  are not supported.
 - Valid records and diagnostics are collected in memory; this is not a
   bounded-memory streaming implementation.
 - Near-identical messages are not combined. Differences in capitalization,
   whitespace, IDs, or other changing values create separate message groups.
 - The CLI prints summaries rather than individual matching records.
+- Message text is printed directly; embedded newlines can span multiple output lines.
+- CSV parsing errors stop further reading because subsequent record boundaries
+  may be unreliable.
 - File-level reading or decoding failures prevent a summary from being produced.
 - Run from source; no installable package or standalone executable is provided.
 - Local development has been verified on Python 3.12.3 with WSL Ubuntu.
-  Automated tests also run on Python 3.12 using GitHub's Ubuntu runner.
+  The automated workflow targets Python 3.12 on GitHub's Ubuntu runner.
   Other Python versions and operating systems have not yet been verified.
 
 ## Planned extensions
 
-- Additional input formats, beginning with CSV.
 - Expanded edge-case tests and broader Python and operating-system coverage.
 - PostgreSQL storage and reporting.
 - Docker and Compose setup.
@@ -247,7 +311,8 @@ The workflow is defined in [tests.yml](.github/workflows/tests.yml).
 The examples and test fixtures use synthetic logs containing no real
 personal or confidential information.
 
-- `examples/sample.jsonl`: valid records for basic usage.
+- `examples/sample.jsonl`: six valid records for basic usage.
+- `examples/sample.csv`: the same six records in CSV format.
 - `examples/mixed.jsonl`: deliberately malformed records alongside valid input
   for diagnostic demonstrations.
 
