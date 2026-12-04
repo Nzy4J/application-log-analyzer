@@ -6,14 +6,16 @@ import sys
 from logtool.parser import read_lines
 from logtool.filters import filter_records
 from logtool.summary import summarize_records
+from logtool.csv_parser import read_csv
 
 
 def build_parser():
     """Build and return the command-line argument parser."""
     parser = argparse.ArgumentParser(description="Analyze application logs.")
-    parser.add_argument("path", help="Path to JSON Lines log file")
+    parser.add_argument("path", help="Path to log file")
     parser.add_argument("--level", choices=["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"], help="Filter logs by exact level")
     parser.add_argument("--service", help="Filter logs by service. Matching is exact and case-sensitive.")
+    parser.add_argument("--format", choices=["jsonl", "csv"], default="jsonl", help="Input format (default: jsonl)")
     return parser
 
 
@@ -28,7 +30,10 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        records, errors = read_lines(args.path)
+        if args.format == "csv":
+            records, errors = read_csv(args.path)
+        else:
+            records, errors = read_lines(args.path)
     except (OSError, UnicodeDecodeError) as error:
         print(f"Error reading {args.path}: {error}", file=sys.stderr)
         return 1
