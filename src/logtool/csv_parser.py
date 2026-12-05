@@ -31,14 +31,17 @@ def validate_csv_header(header):
     return None
 
 
-def read_csv(path):
-    """Read UTF-8 CSV logs and return (records, errors).
+def read_csv_with_status(path):
+    """Read UTF-8 CSV logs and return (records, errors, read_failed).
 
-    Both lists contain (starting_line_number, value) tuples. Require a
-    header with unique, nonblank names and all required fields. Skip empty
-    rows and continue after field-count or validation errors. Stop after
-    a CSV parsing error, retaining earlier results. File-opening and
-    decoding errors propagate to the caller.
+    Both lists contain (starting_line_number, value) tuples, with record
+    dictionaries in records and diagnostic strings in errors. Skip empty
+    rows and continue after field-count or record validation errors.
+
+    read_failed is True if a missing or invalid header or a CSV parsing
+    error stops the read. Any records already read are retained. Normal
+    end-of-file yields False even if some rows were rejected. File-opening,
+    reading, and decoding exceptions propagate to the caller.
     """
     records = []
     errors = []
@@ -47,19 +50,19 @@ def read_csv(path):
         header_line_number, header, read_error = read_next_nonempty_row(reader)
         if read_error:
             errors.append((header_line_number, read_error))
-            return records, errors
+            return records, errors, True
         if header is None:
             errors.append((1, "Missing CSV header"))
-            return records, errors
+            return records, errors, True
         header_error = validate_csv_header(header)
         if header_error:
             errors.append((header_line_number, header_error))
-            return records, errors
+            return records, errors, True
         while True:
             line_number, row, read_error = read_next_nonempty_row(reader)
             if read_error:
                 errors.append((line_number, read_error))
-                break
+                return records, errors, True
             if row is None:
                 break
             if len(row) != len(header):
@@ -71,4 +74,9 @@ def read_csv(path):
                 errors.append((line_number, validation_error))
             else:
                 records.append((line_number, record))
-        return records, errors
+        return records, errors, False
+
+def read_csv(path):
+    """Read CSV logs and return (records, errors)."""
+    records, errors, _ = read_csv_with_status(path)
+    return records, errors
