@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from logtool.csv_parser import read_csv
+from logtool.csv_parser import read_csv, read_csv_with_status
 
 
 class TestReadCsv(unittest.TestCase):
@@ -334,3 +334,111 @@ class TestReadCsv(unittest.TestCase):
             path.write_bytes(b"\xff")
             with self.assertRaises(UnicodeDecodeError):
                 read_csv(path)
+
+    def test_csv_read_status_successful_completion(self):
+        csv_content = (
+            "timestamp,level,service,message\n"
+            "2026-12-04T14:00:00Z,INFO,payments,Payment received\n"
+        )
+        expected_records = [
+            (
+                2,
+                {
+                    "timestamp": "2026-12-04T14:00:00Z",
+                    "level": "INFO",
+                    "service": "payments",
+                    "message": "Payment received",
+                },
+            ),
+        ]
+        expected_errors = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "successful_completion.csv"
+            path.write_text(csv_content, encoding="utf-8")
+            records, errors, read_failed = read_csv_with_status(path)
+            self.assertEqual(records, expected_records)
+            self.assertEqual(errors, expected_errors)
+            self.assertFalse(read_failed)
+
+    def test_csv_read_status_recovers_after_wrong_field_count(self):
+        csv_content = (
+            "timestamp,level,service,message\n"
+            "2026-12-04T14:00:00Z,ERROR,payments\n"
+            "2026-12-04T14:01:00Z,INFO,payments,Payment received\n"
+        )
+        expected_records = [
+            (
+                3,
+                {
+                    "timestamp": "2026-12-04T14:01:00Z",
+                    "level": "INFO",
+                    "service": "payments",
+                    "message": "Payment received",
+                },
+            ),
+        ]
+        expected_errors = [
+            (2, "CSV row has 3 fields; expected 4"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "wrong_field_count.csv"
+            path.write_text(csv_content, encoding="utf-8")
+            records, errors, read_failed = read_csv_with_status(path)
+            self.assertEqual(records, expected_records)
+            self.assertEqual(errors, expected_errors)
+            self.assertFalse(read_failed)
+
+    def test_csv_read_status_fails_on_invalid_header(self):
+        csv_content = (
+            "timestamp,level,service\n"
+            "2026-12-04T14:00:00Z,INFO,payments\n"
+        )
+        expected_records = []
+        expected_errors = [(1, "Missing CSV column: message")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "invalid_header.csv"
+            path.write_text(csv_content, encoding="utf-8")
+            records, errors, read_failed = read_csv_with_status(path)
+            self.assertEqual(records, expected_records)
+            self.assertEqual(errors, expected_errors)
+            self.assertTrue(read_failed)
+
+    def test_csv_read_status_fails_on_parser_error(self):
+        csv_content = (
+            "timestamp,level,service,message\n"
+            "2026-12-04T14:00:00Z,INFO,payments,Payment received\n"
+            '2026-12-04T14:01:00Z,ERROR,payments,"Unclosed message\n'
+        )
+        expected_records = [
+            (
+                2,
+                {
+                    "timestamp": "2026-12-04T14:00:00Z",
+                    "level": "INFO",
+                    "service": "payments",
+                    "message": "Payment received",
+                },
+            ),
+        ]
+        expected_errors = [(3, "Invalid CSV:")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "parser_error.csv"
+            path.write_text(csv_content, encoding="utf-8")
+            records, errors, read_failed = read_csv_with_status(path)
+            self.assertEqual(records, expected_records)
+            self.assertEqual(len(errors), len(expected_errors))
+            self.assertEqual(errors[0][0], expected_errors[0][0])
+            self.assertTrue(errors[0][1].startswith(expected_errors[0][1]))
+            self.assertTrue(read_failed)
+
+    def test_csv_read_status_fails_on_missing_header(self):
+        csv_content = ""
+        expected_records = []
+        expected_errors = [(1, "Missing CSV header")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "missing_header.csv"
+            path.write_text(csv_content, encoding="utf-8")
+            records, errors, read_failed = read_csv_with_status(path)
+            self.assertEqual(records, expected_records)
+            self.assertEqual(errors, expected_errors)
+            self.assertTrue(read_failed)
