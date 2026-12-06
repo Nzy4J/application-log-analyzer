@@ -442,3 +442,45 @@ class TestReadCsv(unittest.TestCase):
             self.assertEqual(records, expected_records)
             self.assertEqual(errors, expected_errors)
             self.assertTrue(read_failed)
+
+    def test_read_csv_with_status_safe_diagnostics_continue_after_invalid_level(self):
+        csv_header = "timestamp,level,service,message\n"
+        valid_csv_row = "2026-12-06T12:00:00Z,INFO,payments,Started\n"
+        invalid_level_csv = (
+            csv_header + valid_csv_row.replace(",INFO,", ",PRIVATE_LEVEL,") + valid_csv_row
+        )
+        expected_records = [(3, {"timestamp": "2026-12-06T12:00:00Z", "level": "INFO", "service": "payments", "message": "Started"})]
+        expected_errors = [(2, "Field level must be one of ('DEBUG', 'INFO', 'WARN', 'ERROR', 'CRITICAL')")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "invalid_level.csv"
+            path.write_text(invalid_level_csv, encoding="utf-8")
+            records, errors, read_failed = read_csv_with_status(path, safe_diagnostics=True)
+            self.assertEqual(records, expected_records)
+            self.assertEqual(errors, expected_errors)
+            self.assertFalse(read_failed)
+
+    def test_read_csv_with_status_safe_diagnostics_omit_parser_details(self):
+        csv_header = "timestamp,level,service,message\n"
+        valid_csv_row = "2026-12-06T12:00:00Z,INFO,payments,Started\n"
+        malformed_header_csv = 'timestamp,level,service,"PRIVATE_HEADER\n'
+        malformed_row_csv = (
+            csv_header + valid_csv_row + '2026-12-06T12:01:00Z,INFO,payments,"PRIVATE_ROW\n'
+        )
+        expected_records = [(2, {"timestamp": "2026-12-06T12:00:00Z", "level": "INFO", "service": "payments", "message": "Started"})]
+        expected_errors = [(3, "Invalid CSV")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "malformed.csv"
+            path.write_text(malformed_row_csv, encoding="utf-8")
+            records, errors, read_failed = read_csv_with_status(path, safe_diagnostics=True)
+            self.assertEqual(records, expected_records)
+            self.assertEqual(errors, expected_errors)
+            self.assertTrue(read_failed)
+        expected_records = []
+        expected_errors = [(1, "Invalid CSV")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "malformed_header.csv"
+            path.write_text(malformed_header_csv, encoding="utf-8")
+            records, errors, read_failed = read_csv_with_status(path, safe_diagnostics=True)
+            self.assertEqual(records, expected_records)
+            self.assertEqual(errors, expected_errors)
+            self.assertTrue(read_failed)
