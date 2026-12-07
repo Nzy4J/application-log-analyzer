@@ -5,15 +5,24 @@ import csv
 from logtool.parser import validate_record
 
 
-def read_next_nonempty_row(reader):
-    """Return (starting_line_number, row, error), skipping empty CSV rows."""
+def read_next_nonempty_row(reader, *, safe_diagnostics=False):
+    """Return (starting_line_number, row, error), skipping empty CSV rows.
+
+    At EOF, row and error are both None. On a CSV parsing failure, row is
+    None and error describes the failure. With safe_diagnostics=True, omit
+    the parser's exception text from that diagnostic.
+    """
     row = []
     while row == []:
         line_number = reader.line_num + 1
         try:
             row = next(reader, None)
         except csv.Error as error:
-            return line_number, None, f"Invalid CSV: {error}"
+            if safe_diagnostics:
+                message = "Invalid CSV"
+            else:
+                message = f"Invalid CSV: {error}"
+            return line_number, None, message
     return line_number, row, None
 
 
@@ -31,12 +40,14 @@ def validate_csv_header(header):
     return None
 
 
-def read_csv_with_status(path):
+def read_csv_with_status(path, *, safe_diagnostics=False):
     """Read UTF-8 CSV logs and return (records, errors, read_failed).
 
     Both lists contain (starting_line_number, value) tuples, with record
     dictionaries in records and diagnostic strings in errors. Skip empty
     rows and continue after field-count or record validation errors.
+    With safe_diagnostics=True, omit input values and CSV parser exception
+    text from returned diagnostics.
 
     read_failed is True if a missing or invalid header or a CSV parsing
     error stops the read. Any records already read are retained. Normal
@@ -47,7 +58,7 @@ def read_csv_with_status(path):
     errors = []
     with open(path, encoding="utf-8", newline="") as csv_file:
         reader = csv.reader(csv_file, strict=True)
-        header_line_number, header, read_error = read_next_nonempty_row(reader)
+        header_line_number, header, read_error = read_next_nonempty_row(reader, safe_diagnostics=safe_diagnostics)
         if read_error:
             errors.append((header_line_number, read_error))
             return records, errors, True
@@ -59,7 +70,7 @@ def read_csv_with_status(path):
             errors.append((header_line_number, header_error))
             return records, errors, True
         while True:
-            line_number, row, read_error = read_next_nonempty_row(reader)
+            line_number, row, read_error = read_next_nonempty_row(reader, safe_diagnostics=safe_diagnostics)
             if read_error:
                 errors.append((line_number, read_error))
                 return records, errors, True
@@ -69,7 +80,7 @@ def read_csv_with_status(path):
                 errors.append((line_number, f"CSV row has {len(row)} fields; expected {len(header)}"))
                 continue
             record = dict(zip(header, row))
-            validation_error = validate_record(record)
+            validation_error = validate_record(record, safe_diagnostics=safe_diagnostics)
             if validation_error:
                 errors.append((line_number, validation_error))
             else:

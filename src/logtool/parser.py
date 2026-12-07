@@ -5,13 +5,14 @@ import re
 from datetime import datetime
 
 
-def read_lines(path):
+def read_lines(path, *, safe_diagnostics=False):
     """Read UTF-8 JSON Lines and return (records, errors).
 
-    Both lists contain (line_number, value) tuples: record dictionaries
-    in records and error-message strings in errors. Ignore blank lines
-    and continue after invalid records. File-opening and decoding
-    errors propagate to the caller.
+    Both lists contain (line_number, value) tuples, with record dictionaries
+    in records and diagnostic strings in errors. Ignore blank lines and
+    continue after invalid records. With safe_diagnostics=True, omit source
+    lines and input values from diagnostic messages. File-opening, reading,
+    and decoding exceptions propagate to the caller.
     """
     records = []
     errors = []
@@ -23,17 +24,23 @@ def read_lines(path):
             try:
                 log_entry = json.loads(line)
             except json.JSONDecodeError as error:
-                source_line = line.rstrip("\n")
-                message = f"Invalid JSON: {source_line} Error: {error.msg}"
+                if safe_diagnostics:
+                    message = "Invalid JSON"
+                else:
+                    source_line = line.rstrip("\n")
+                    message = f"Invalid JSON: {source_line} Error: {error.msg}"
                 errors.append((line_number, message))
                 continue
 
             if not isinstance(log_entry, dict):
-                message = f"Record must be a JSON object: {line.rstrip()}"
+                if safe_diagnostics:
+                    message = "Record must be a JSON object"
+                else:
+                    message = f"Record must be a JSON object: {line.rstrip()}"
                 errors.append((line_number, message))
                 continue
 
-            validation_error = validate_record(log_entry)
+            validation_error = validate_record(log_entry, safe_diagnostics=safe_diagnostics)
             if validation_error:
                 errors.append((line_number, validation_error))
                 continue
@@ -42,10 +49,11 @@ def read_lines(path):
     return records, errors
 
 
-def validate_record(log_entry):
-    """Return the first validation error, or None if the record passes validation.
+def validate_record(log_entry, *, safe_diagnostics=False):
+    """Return the first validation error, or None if the record is valid.
 
-    Expect log_entry to be a dictionary.
+    Expect log_entry to be a dictionary. With safe_diagnostics=True, omit
+    the supplied level value from the invalid-level message.
     """
     fields = ("timestamp", "level", "service", "message")
     for field in fields:
@@ -61,6 +69,8 @@ def validate_record(log_entry):
 
     allowed_levels = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
     if log_entry["level"] not in allowed_levels:
+        if safe_diagnostics:
+            return f"Field level must be one of {allowed_levels}"
         return f"Field level {log_entry['level']!r} must be one of {allowed_levels}"
 
     return validate_timestamp(log_entry["timestamp"])

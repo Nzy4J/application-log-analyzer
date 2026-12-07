@@ -271,3 +271,48 @@ class TestReadLines(unittest.TestCase):
                     (5, "Missing field: timestamp"),
                 ],
             )
+
+    def test_read_lines_safe_diagnostics_omit_malformed_json(self):
+        valid_jsonl = (
+            '{"timestamp":"2026-12-06T12:00:00Z","level":"INFO",'
+            '"service":"payments","message":"Started"}\n'
+        )
+        malformed_jsonl = '{"message":"PRIVATE_ROW"\n' + valid_jsonl
+        expected_error = 'Invalid JSON'
+        second_record = [(2, json.loads(valid_jsonl))]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "malformed.jsonl"
+            path.write_text(malformed_jsonl, encoding="utf-8")
+            records, errors = read_lines(path, safe_diagnostics=True)
+            self.assertEqual(errors, [(1, expected_error)])
+            self.assertEqual(records, second_record)
+
+    def test_read_lines_safe_diagnostics_omit_non_object_json(self):
+        valid_jsonl = (
+            '{"timestamp":"2026-12-06T12:00:00Z","level":"INFO",'
+            '"service":"payments","message":"Started"}\n'
+        )
+        non_object_jsonl = '["PRIVATE_ROW"]\n' + valid_jsonl
+        expected_error = 'Record must be a JSON object'
+        second_record = [(2, json.loads(valid_jsonl))]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "non_object.jsonl"
+            path.write_text(non_object_jsonl, encoding="utf-8")
+            records, errors = read_lines(path, safe_diagnostics=True)
+            self.assertEqual(errors, [(1, expected_error)])
+            self.assertEqual(records, second_record)
+
+    def test_read_lines_safe_diagnostics_omit_invalid_level(self):
+        valid_jsonl = (
+            '{"timestamp":"2026-12-06T12:00:00Z","level":"INFO",'
+            '"service":"payments","message":"Started"}\n'
+        )
+        invalid_level_jsonl = valid_jsonl.replace('"INFO"', '"PRIVATE_LEVEL"') + valid_jsonl
+        expected_error = "Field level must be one of ('DEBUG', 'INFO', 'WARN', 'ERROR', 'CRITICAL')"
+        second_record = [(2, json.loads(valid_jsonl))]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "invalid_level.jsonl"
+            path.write_text(invalid_level_jsonl, encoding="utf-8")
+            records, errors = read_lines(path, safe_diagnostics=True)
+            self.assertEqual(errors, [(1, expected_error)])
+            self.assertEqual(records, second_record)
