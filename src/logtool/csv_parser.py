@@ -41,51 +41,61 @@ def validate_csv_header(header):
 
 
 def read_csv_with_status(path, *, safe_diagnostics=False):
-    """Read UTF-8 CSV logs and return (records, errors, read_failed).
+    """Open a UTF-8 CSV file and return (records, errors, read_failed).
 
-    Both lists contain (starting_line_number, value) tuples, with record
-    dictionaries in records and diagnostic strings in errors. Skip empty
+    See read_csv_stream for recovery, failure, and diagnostic behavior.
+    File-opening, reading, and decoding exceptions propagate.
+    """
+    with open(path, encoding="utf-8", newline="") as csv_file:
+        records, errors, read_failed = read_csv_stream(csv_file, safe_diagnostics=safe_diagnostics)
+    return records, errors, read_failed
+
+
+def read_csv_stream(csv_file, *, safe_diagnostics=False):
+    """Parse an open CSV text stream and return (records, errors, read_failed).
+
+    Both lists contain (starting_line_number, value) tuples. Skip empty
     rows and continue after field-count or record validation errors.
     With safe_diagnostics=True, omit input values and CSV parser exception
-    text from returned diagnostics.
+    text from diagnostics.
 
-    read_failed is True if a missing or invalid header or a CSV parsing
-    error stops the read. Any records already read are retained. Normal
-    end-of-file yields False even if some rows were rejected. File-opening,
-    reading, and decoding exceptions propagate to the caller.
+    A missing or invalid header or a CSV parsing error sets read_failed
+    to True and stops parsing. Any earlier records are retained. Normal
+    end-of-file gives False, even if some rows were rejected. Reading and
+    decoding exceptions propagate, and the caller owns the stream.
     """
     records = []
     errors = []
-    with open(path, encoding="utf-8", newline="") as csv_file:
-        reader = csv.reader(csv_file, strict=True)
-        header_line_number, header, read_error = read_next_nonempty_row(reader, safe_diagnostics=safe_diagnostics)
+    reader = csv.reader(csv_file, strict=True)
+    header_line_number, header, read_error = read_next_nonempty_row(reader, safe_diagnostics=safe_diagnostics)
+    if read_error:
+        errors.append((header_line_number, read_error))
+        return records, errors, True
+    if header is None:
+        errors.append((1, "Missing CSV header"))
+        return records, errors, True
+    header_error = validate_csv_header(header)
+    if header_error:
+        errors.append((header_line_number, header_error))
+        return records, errors, True
+    while True:
+        line_number, row, read_error = read_next_nonempty_row(reader, safe_diagnostics=safe_diagnostics)
         if read_error:
-            errors.append((header_line_number, read_error))
+            errors.append((line_number, read_error))
             return records, errors, True
-        if header is None:
-            errors.append((1, "Missing CSV header"))
-            return records, errors, True
-        header_error = validate_csv_header(header)
-        if header_error:
-            errors.append((header_line_number, header_error))
-            return records, errors, True
-        while True:
-            line_number, row, read_error = read_next_nonempty_row(reader, safe_diagnostics=safe_diagnostics)
-            if read_error:
-                errors.append((line_number, read_error))
-                return records, errors, True
-            if row is None:
-                break
-            if len(row) != len(header):
-                errors.append((line_number, f"CSV row has {len(row)} fields; expected {len(header)}"))
-                continue
-            record = dict(zip(header, row))
-            validation_error = validate_record(record, safe_diagnostics=safe_diagnostics)
-            if validation_error:
-                errors.append((line_number, validation_error))
-            else:
-                records.append((line_number, record))
-        return records, errors, False
+        if row is None:
+            break
+        if len(row) != len(header):
+            errors.append((line_number, f"CSV row has {len(row)} fields; expected {len(header)}"))
+            continue
+        record = dict(zip(header, row))
+        validation_error = validate_record(record, safe_diagnostics=safe_diagnostics)
+        if validation_error:
+            errors.append((line_number, validation_error))
+        else:
+            records.append((line_number, record))
+    return records, errors, False
+
 
 def read_csv(path):
     """Read CSV logs and return (records, errors)."""

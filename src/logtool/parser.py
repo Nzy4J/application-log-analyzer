@@ -6,46 +6,54 @@ from datetime import datetime
 
 
 def read_lines(path, *, safe_diagnostics=False):
-    """Read UTF-8 JSON Lines and return (records, errors).
+    """Open a UTF-8 JSON Lines file and return (records, errors).
 
-    Both lists contain (line_number, value) tuples, with record dictionaries
-    in records and diagnostic strings in errors. Ignore blank lines and
+    See read_jsonl_stream for the result and diagnostic behavior.
+    File-opening, reading, and decoding exceptions propagate.
+    """
+    with open(path, encoding="utf-8") as log_file:
+        records, errors = read_jsonl_stream(log_file, safe_diagnostics=safe_diagnostics)
+    return records, errors
+
+
+def read_jsonl_stream(log_file, *, safe_diagnostics=False):
+    """Parse an open JSON Lines text stream and return (records, errors).
+
+    Both lists contain (line_number, value) tuples. Skip blank lines and
     continue after invalid records. With safe_diagnostics=True, omit source
-    lines and input values from diagnostic messages. File-opening, reading,
-    and decoding exceptions propagate to the caller.
+    lines and input values from diagnostics. Reading and decoding exceptions
+    propagate, and the caller owns the stream.
     """
     records = []
     errors = []
-    with open(path, encoding="utf-8") as log_file:
-        # Count every physical line so diagnostics match positions in the source file.
-        for line_number, line in enumerate(log_file, start=1):
-            if not line.strip():
-                continue
-            try:
-                log_entry = json.loads(line)
-            except json.JSONDecodeError as error:
-                if safe_diagnostics:
-                    message = "Invalid JSON"
-                else:
-                    source_line = line.rstrip("\n")
-                    message = f"Invalid JSON: {source_line} Error: {error.msg}"
-                errors.append((line_number, message))
-                continue
+    for line_number, line in enumerate(log_file, start=1):
+        if not line.strip():
+            continue
+        try:
+            log_entry = json.loads(line)
+        except json.JSONDecodeError as error:
+            if safe_diagnostics:
+                message = "Invalid JSON"
+            else:
+                source_line = line.rstrip("\n")
+                message = f"Invalid JSON: {source_line} Error: {error.msg}"
+            errors.append((line_number, message))
+            continue
 
-            if not isinstance(log_entry, dict):
-                if safe_diagnostics:
-                    message = "Record must be a JSON object"
-                else:
-                    message = f"Record must be a JSON object: {line.rstrip()}"
-                errors.append((line_number, message))
-                continue
+        if not isinstance(log_entry, dict):
+            if safe_diagnostics:
+                message = "Record must be a JSON object"
+            else:
+                message = f"Record must be a JSON object: {line.rstrip()}"
+            errors.append((line_number, message))
+            continue
 
-            validation_error = validate_record(log_entry, safe_diagnostics=safe_diagnostics)
-            if validation_error:
-                errors.append((line_number, validation_error))
-                continue
+        validation_error = validate_record(log_entry, safe_diagnostics=safe_diagnostics)
+        if validation_error:
+            errors.append((line_number, validation_error))
+            continue
 
-            records.append((line_number, log_entry))
+        records.append((line_number, log_entry))
     return records, errors
 
 
