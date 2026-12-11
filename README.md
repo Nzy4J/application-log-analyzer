@@ -8,8 +8,9 @@ The current development version supports UTF-8 JSON Lines and CSV input,
 shared record validation, exact level and service filters, and summaries
 by level, service, and exact message.
 
-The current suite contains 97 automated tests. GitHub Actions runs the
-suite on pushes and pull requests using Python 3.12 on Ubuntu.
+The development branch also includes an internal PostgreSQL importer for
+validated log files. The CLI currently provides file analysis. PostgreSQL
+import and reporting commands are planned.
 
 The initial release, [v0.1.0](https://github.com/Nzy4J/application-log-analyzer/releases/tag/v0.1.0),
 supports JSON Lines input. CSV support and the automated GitHub Actions
@@ -54,7 +55,9 @@ and error-handling behavior.
 Local development and testing use Python 3.12.3 on WSL Ubuntu.
 The automated workflow uses Python 3.12 on GitHub's Ubuntu runner.
 
-The code and tests use only the Python standard library.
+The file-analysis CLI and the default test run use only the Python standard
+library. Running the opt-in PostgreSQL integration tests requires Psycopg and
+a local PostgreSQL test database.
 
 Clone the repository and enter its root directory:
 
@@ -67,7 +70,6 @@ The commands below use Bash syntax, suitable for WSL Ubuntu. Run them from
 the repository root.
 
 `PYTHONPATH=src` tells Python where to find the `logtool` package.
-No third-party package installation is currently required.
 
 ## Usage
 
@@ -227,11 +229,18 @@ echo $?
 
 ## Running tests
 
-Run the complete test suite:
+Run test discovery with the default setup:
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
+
+PostgreSQL integration tests are discovered but skipped unless
+`LOGTOOL_TEST_PASSWORD` is set. To run them locally, use a Python environment
+with Psycopg and a local PostgreSQL database and role both named `logtool_test`.
+The tests connect to `127.0.0.1:5432` and expect the database to have the
+[project schema](sql/schema.sql) loaded. Set the password privately in the
+test process environment, then run the same discovery command.
 
 Run only the CLI tests:
 
@@ -258,17 +267,20 @@ Tests cover:
 - Case and whitespace distinctions in messages and grouping across services and levels.
 - Message output ordered by descending frequency with alphabetical tie-breaking.
 - CLI arguments, format selection, help, output formatting, diagnostics, and exit statuses.
+- File importer behavior with a mocked database writer.
+- PostgreSQL writes, repeat imports, rollback, and concurrent writes in the opt-in integration tests.
 
 File-processing tests create temporary files rather than depending on
 the example files.
 
 ### Automated checks
 
-GitHub Actions runs the complete test suite on pushes and pull requests,
-using Python 3.12 on an Ubuntu runner.
+GitHub Actions runs test discovery on pushes and pull requests using Python
+3.12 on an Ubuntu runner. The workflow uses the default test setup, so
+PostgreSQL integration tests are skipped.
 
 The workflow checks out the repository, configures Python, sets
-`PYTHONPATH=src`, and runs:
+`PYTHONPATH=src`, and runs the following command.
 
 ```bash
 python -m unittest discover -s tests -v
@@ -302,7 +314,7 @@ The workflow is defined in [tests.yml](.github/workflows/tests.yml).
 ## Planned extensions
 
 - Expanded edge-case tests and broader Python and operating-system coverage.
-- PostgreSQL storage and reporting.
+- CLI commands for PostgreSQL import and reporting.
 - Docker and Compose setup.
 - Configurable data minimization and retention controls.
 
