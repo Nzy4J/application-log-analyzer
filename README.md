@@ -1,6 +1,6 @@
 # Application Log Analyzer
 
-A Python command-line tool for validating, filtering, and summarizing structured application logs.
+A Python command-line tool for validating, filtering, summarizing, and importing structured application logs.
 
 ## Status
 
@@ -8,9 +8,8 @@ The current development version supports UTF-8 JSON Lines and CSV input,
 shared record validation, exact level and service filters, and summaries
 by level, service, and exact message.
 
-The development branch also includes an internal PostgreSQL importer for
-validated log files. The CLI currently provides file analysis. PostgreSQL
-import and reporting commands are planned.
+The CLI can also import validated JSON Lines and CSV events into PostgreSQL
+using `--import`. PostgreSQL reporting commands are planned.
 
 The initial release, [v0.1.0](https://github.com/Nzy4J/application-log-analyzer/releases/tag/v0.1.0),
 supports JSON Lines input. CSV support and the automated GitHub Actions
@@ -55,9 +54,9 @@ and error-handling behavior.
 Local development and testing use Python 3.12.3 on WSL Ubuntu.
 The automated workflow uses Python 3.12 on GitHub's Ubuntu runner.
 
-The file-analysis CLI and the default test run use only the Python standard
-library. Running the opt-in PostgreSQL integration tests requires Psycopg and
-a local PostgreSQL test database.
+File analysis and the default test run use only the Python standard library.
+PostgreSQL import mode and the opt-in PostgreSQL integration tests require
+Psycopg and a PostgreSQL database with the project schema loaded.
 
 Clone the repository and enter its root directory:
 
@@ -172,7 +171,7 @@ Quote paths or service names containing spaces.
   also produce a zero total without errors.
 - Empty CSV files are invalid because a header is required.
 
-### Diagnostics
+### File-analysis diagnostics
 
 Summaries are written to standard output (stdout). Diagnostics are written
 to standard error (stderr).
@@ -210,7 +209,7 @@ To try the deliberately malformed JSON Lines example:
 PYTHONPATH=src python3 -m logtool.cli examples/mixed.jsonl
 ```
 
-### Exit statuses
+### File-analysis exit statuses
 
 | Status | Meaning |
 |---|---|
@@ -226,6 +225,61 @@ In Bash, inspect the exit status immediately after running a command:
 PYTHONPATH=src python3 -m logtool.cli examples/sample.csv --format csv
 echo $?
 ```
+
+### Import into PostgreSQL
+
+Use a running PostgreSQL server, a database, and a login role with access to
+that database. In your Python virtual environment, install the driver:
+
+```bash
+python -m pip install "psycopg[binary]"
+```
+
+Set `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER` for the destination. For a
+new database, load the [project schema](sql/schema.sql) once using a role
+allowed to create tables. Use the same destination settings when importing.
+The import role needs access to the tables and their ID sequences.
+
+```bash
+psql -v ON_ERROR_STOP=1 -1 -f sql/schema.sql
+```
+
+The following example uses the local `logtool_test` database and role after
+the schema has been loaded. The prompt reads the database password without
+echoing it. The connection settings are scoped to the commands inside the
+parentheses.
+
+```bash
+(
+  export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=logtool_test PGUSER=logtool_test
+  read -rs -p "PostgreSQL password: " PGPASSWORD
+  printf '\n'
+  export PGPASSWORD
+
+  PYTHONPATH=src python -m logtool.cli examples/sample.jsonl --import
+)
+```
+
+Keep passwords out of the repository. JSON Lines is the default. To import
+the CSV sample, use `examples/sample.csv --import --format csv` in the same
+command. Import mode rejects `--level` and `--service`.
+
+PostgreSQL stores the timestamp, level, and service for each valid event.
+Importing byte-for-byte identical file contents again leaves the stored event
+count unchanged. The JSON Lines and CSV samples have different file contents,
+so importing both counts their events separately.
+
+Recoverable row errors allow valid rows to commit together. An unreadable
+file, invalid UTF-8, an invalid or missing CSV header, or a stopping CSV
+parsing error prevents the import from writing. Import row diagnostics go
+to stderr and give the path, starting line number, and reason. Import
+outcome messages go to stdout.
+
+| Status | Meaning in import mode |
+|---|---|
+| `0` | The file was imported or its contents had already been imported, with no row diagnostics. |
+| `1` | The import reported errors. `Import committed with skipped rows.` means valid rows were saved. `File already imported.` means the repeat added no events, even if it reported row errors again. |
+| `2` | Command-line arguments were invalid. |
 
 ## Running tests
 
@@ -267,6 +321,7 @@ Tests cover:
 - Case and whitespace distinctions in messages and grouping across services and levels.
 - Message output ordered by descending frequency with alphabetical tie-breaking.
 - CLI arguments, format selection, help, output formatting, diagnostics, and exit statuses.
+- CLI import argument validation, outcome messages, and exit statuses with mocked dependencies.
 - File importer behavior with a mocked database writer.
 - PostgreSQL writes, repeat imports, rollback, and concurrent writes in the opt-in integration tests.
 
@@ -301,8 +356,9 @@ The workflow is defined in [tests.yml](.github/workflows/tests.yml).
   bounded-memory streaming implementation.
 - Near-identical messages are not combined. Differences in capitalization,
   whitespace, IDs, or other changing values create separate message groups.
-- The CLI prints summaries rather than individual matching records.
-- Message text is printed directly; embedded newlines can span multiple output lines.
+- File analysis prints summaries rather than individual matching records.
+- File-analysis summaries print message text directly. Embedded newlines can
+  span multiple output lines.
 - CSV parsing errors stop further reading because subsequent record boundaries
   may be unreliable.
 - File-level reading or decoding failures prevent a summary from being produced.
@@ -314,7 +370,7 @@ The workflow is defined in [tests.yml](.github/workflows/tests.yml).
 ## Planned extensions
 
 - Expanded edge-case tests and broader Python and operating-system coverage.
-- CLI commands for PostgreSQL import and reporting.
+- CLI commands for PostgreSQL reporting.
 - Docker and Compose setup.
 - Configurable data minimization and retention controls.
 
@@ -328,9 +384,9 @@ personal or confidential information.
 - `examples/mixed.jsonl`: deliberately malformed records alongside valid input
   for diagnostic demonstrations.
 
-Data minimization and redaction are not yet implemented. Messages in summaries
-and diagnostics can include source log content, so avoid publishing captured
-output containing sensitive data.
+Data minimization and redaction are not yet implemented. File-analysis
+summaries and diagnostics can include source log content, so avoid publishing
+captured output containing sensitive data.
 
 ## License
 
