@@ -1,15 +1,17 @@
 """Test command-line arguments, summaries, diagnostics, and exit statuses."""
 
 import unittest
+import sys
 
-from logtool.cli import build_parser
-from logtool.cli import main
 from io import StringIO
 from contextlib import redirect_stderr
 from contextlib import redirect_stdout
 from tempfile import TemporaryDirectory
 from pathlib import Path
+from unittest.mock import MagicMock, patch
+from types import ModuleType
 
+from logtool.cli import main, build_parser, run_import
 
 class TestBuildParser(unittest.TestCase):
     def test_path_only(self):
@@ -102,7 +104,7 @@ class TestBuildParser(unittest.TestCase):
         stdout_value = stdout_stream.getvalue()
         stderr_value = stderr_stream.getvalue()
         self.assertEqual(caught.exception.code, 0)
-        self.assertIn("Analyze application logs.", stdout_value)
+        self.assertIn("Analyze application logs or import them into PostgreSQL.", stdout_value)
         self.assertIn("--level", stdout_value)
         self.assertIn("--service", stdout_value)
         self.assertIn("path", stdout_value)
@@ -141,8 +143,6 @@ class TestBuildParser(unittest.TestCase):
         stream_value = stderr_stream.getvalue()
         self.assertEqual(caught.exception.code, 2)
         self.assertIn("argument --format: expected one argument", stream_value)
-
-
 
 
 class TestMain(unittest.TestCase):
@@ -544,3 +544,150 @@ class TestMain(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertEqual(stdout_value, out_expected)
             self.assertEqual(stderr_value, err_expected)
+
+    def test_import_rejects_level_filter(self):
+        stderr_stream = StringIO()
+        with redirect_stderr(stderr_stream):
+            with patch("logtool.cli.run_import") as mock_writer:
+                with self.assertRaises(SystemExit) as raised:
+                    main(["unused.jsonl", "--import", "--level", "ERROR"])
+
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(raised.exception.code, 2)  # argparse exits with code 2 on error
+            self.assertEqual(
+                stderr_value.splitlines()[-1].split(": error: ", 1)[1],
+                "--import cannot be combined with --level or --service",
+            )
+            mock_writer.assert_not_called()
+
+    def test_import_rejects_service_filter(self):
+        stderr_stream = StringIO()
+        with redirect_stderr(stderr_stream):
+            with patch("logtool.cli.run_import") as mock_writer:
+                with self.assertRaises(SystemExit) as raised:
+                    main(["unused.jsonl", "--import", "--service", "payments"])
+
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(raised.exception.code, 2)  # argparse exits with code 2 on error
+            self.assertEqual(
+                stderr_value.splitlines()[-1].split(": error: ", 1)[1],
+                "--import cannot be combined with --level or --service",
+            )
+            mock_writer.assert_not_called()
+
+    def test_import_rejects_empty_service_filter(self):
+        stderr_stream = StringIO()
+        with redirect_stderr(stderr_stream):
+            with patch("logtool.cli.run_import") as mock_writer:
+                with self.assertRaises(SystemExit) as raised:
+                    main(["unused.jsonl", "--import", "--service", ""])
+
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(raised.exception.code, 2)  # argparse exits with code 2 on error
+            self.assertEqual(
+                stderr_value.splitlines()[-1].split(": error: ", 1)[1],
+                "--import cannot be combined with --level or --service",
+            )
+            mock_writer.assert_not_called()
+
+    def test_import_dispatches_with_default_jsonl_format(self):
+        stderr_stream = StringIO()
+        with redirect_stderr(stderr_stream):
+            with patch("logtool.cli.run_import") as mock_writer:
+                mock_writer.return_value = 0
+                status = main(["unused.jsonl", "--import"])
+
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(stderr_value, "")
+            self.assertEqual(status, 0)
+            mock_writer.assert_called_once_with("unused.jsonl", "jsonl")
+
+    def test_import_dispatches_with_csv_format_and_preserves_status(self):
+        stderr_stream = StringIO()
+        with redirect_stderr(stderr_stream):
+            with patch("logtool.cli.run_import") as mock_writer:
+                mock_writer.return_value = 1
+                status = main(["unused.csv", "--import", "--format", "csv"])
+
+            stderr_value = stderr_stream.getvalue()
+            self.assertEqual(stderr_value, "")
+            self.assertEqual(status, 1)
+            mock_writer.assert_called_once_with("unused.csv", "csv")
+
+
+class TestRunImport(unittest.TestCase):
+    def test_import_commits_clean_file(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        fake_psycopg.Error = RuntimeError
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.importer.import_file", return_value=(True, [])):
+                stdout_stream = StringIO()
+                stderr_stream = StringIO()
+                with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                    status = run_import("unused.jsonl", "jsonl")
+        self.assertEqual(status, 0)
+        self.assertEqual(stdout_stream.getvalue(), "Import committed.\n")
+        self.assertEqual(stderr_stream.getvalue(), "")
+
+    def test_import_commits_with_skipped_rows(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        fake_psycopg.Error = RuntimeError
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.importer.import_file", return_value=(True, [(2, "Invalid JSON")])):
+                stdout_stream = StringIO()
+                stderr_stream = StringIO()
+                with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                    status = run_import("unused.jsonl", "jsonl")
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout_stream.getvalue(), "Import committed with skipped rows.\n")
+        self.assertEqual(stderr_stream.getvalue(), "unused.jsonl:2: Invalid JSON\n")
+
+    def test_import_reports_duplicate_file(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        fake_psycopg.Error = RuntimeError
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.importer.import_file", return_value=(False, [])):
+                stdout_stream = StringIO()
+                stderr_stream = StringIO()
+                with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                    status = run_import("unused.jsonl", "jsonl")
+        self.assertEqual(status, 0)
+        self.assertEqual(stdout_stream.getvalue(), "File already imported.\n")
+        self.assertEqual(stderr_stream.getvalue(), "")
+
+    def test_import_reports_stopping_csv_error(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        fake_psycopg.Error = RuntimeError
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.importer.import_file", return_value=(None, [(1, "Missing CSV column: message")])):
+                stdout_stream = StringIO()
+                stderr_stream = StringIO()
+                with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                    status = run_import("unused.csv", "csv")
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout_stream.getvalue(), "")
+        self.assertEqual(stderr_stream.getvalue(), "unused.csv:1: Missing CSV column: message\n")
+
+    def test_import_reports_database_failure_safely(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock(side_effect=RuntimeError("synthetic private connection detail"))
+        fake_psycopg.Error = RuntimeError
+
+        stdout_stream = StringIO()
+        stderr_stream = StringIO()
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                status = run_import("unused.jsonl", "jsonl")
+            self.assertEqual(status, 1)
+            self.assertEqual(stdout_stream.getvalue(), "")
+            self.assertEqual(stderr_stream.getvalue(), "PostgreSQL import failed.\n")
+        fake_psycopg.connect.assert_called_once_with()
