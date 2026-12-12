@@ -96,3 +96,51 @@ class TestImportFile(unittest.TestCase):
                 with self.assertRaises(UnicodeDecodeError):
                     import_file(connection, path, "jsonl")
                 mock_writer.assert_not_called()
+
+    def test_import_file_rejects_unsupported_format_before_reading(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "missing.jsonl"
+            connection = object()
+            with patch("logtool.importer.write_import") as mock_writer:
+                with self.assertRaises(ValueError):
+                    import_file(connection, path, "xml")
+                mock_writer.assert_not_called()
+
+    def test_import_file_propagates_missing_file_without_writing(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "missing.jsonl"
+            connection = object()
+            with patch("logtool.importer.write_import") as mock_writer:
+                with self.assertRaises(FileNotFoundError):
+                    import_file(connection, path, "jsonl")
+                mock_writer.assert_not_called()
+
+    def test_import_file_writes_zero_events_for_empty_jsonl(self):
+        empty_jsonl = ""
+        file_bytes = empty_jsonl.encode("utf-8")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "empty.jsonl"
+            path.write_bytes(file_bytes)
+            connection = object()
+            with patch("logtool.importer.write_import", return_value=True) as mock_writer:
+                imported, errors = import_file(connection, path, "jsonl")
+                expected_digest = sha256(file_bytes).digest()
+                expected_events = []
+                self.assertTrue(imported)
+                self.assertEqual(errors, [])
+                mock_writer.assert_called_once_with(connection, expected_digest, expected_events)
+
+    def test_import_file_writes_zero_events_for_header_only_csv(self):
+        header_only_csv = "timestamp,level,service,message\n"
+        file_bytes = header_only_csv.encode("utf-8")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "header_only.csv"
+            path.write_bytes(file_bytes)
+            connection = object()
+            with patch("logtool.importer.write_import") as mock_writer:
+                imported, errors = import_file(connection, path, "csv")
+                expected_digest = sha256(file_bytes).digest()
+                expected_events = []
+                self.assertTrue(imported)
+                self.assertEqual(errors, [])
+                mock_writer.assert_called_once_with(connection, expected_digest, expected_events)
