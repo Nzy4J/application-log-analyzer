@@ -1,4 +1,4 @@
-"""Write log imports and their reporting fields to PostgreSQL."""
+"""Write log imports and query event counts in PostgreSQL."""
 
 def write_import(connection, file_digest, events):
     """Save a file digest and its validated events in one transaction.
@@ -33,3 +33,22 @@ def write_import(connection, file_digest, events):
                 event_values
             )
     return True
+
+
+def count_events_by_service(connection, start, end):
+    """Return (service, count) tuples ordered by service for a time window.
+
+    Start and end must be timezone-aware datetimes. The window includes
+    start and excludes end. Return an empty list if no events match.
+    Database errors propagate to the caller. The connection remains open.
+    """
+    with connection.transaction():
+        cursor = connection.execute(
+            "SELECT service, COUNT(*) "
+            "FROM events "
+            "WHERE timestamp >= %s AND timestamp < %s "
+            "GROUP BY service "
+            "ORDER BY service",
+            (start, end)
+        )
+        return cursor.fetchall()
