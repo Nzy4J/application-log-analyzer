@@ -6,7 +6,7 @@ import secrets
 import threading
 
 from logtool import db
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic, sleep
 
@@ -152,3 +152,25 @@ class TestWriteImport(unittest.TestCase):
             self.assertTrue(first_write.result(timeout=5))
             self.assertFalse(second_write.result(timeout=5))
         self.assertEqual(self.read_stored_events(), [first_event])
+
+    def test_count_events_by_service_respects_window_and_order(self):
+        with self.connection.transaction():
+            cursor = self.connection.execute(
+                "CREATE TEMP TABLE events (timestamp timestamptz, service text) ON COMMIT DROP"
+            )
+            inserts = [
+                (datetime(2026, 12, 13, 11, 59, 59, tzinfo=timezone.utc), 'before-window'),
+                (datetime(2026, 12, 13, 12, 0, 0, tzinfo=timezone.utc), 'payments'),
+                (datetime(2026, 12, 13, 7, 15, 0, tzinfo=timezone(timedelta(hours=-5))), 'payments'),
+                (datetime(2026, 12, 13, 12, 30, 0, tzinfo=timezone.utc), 'api'),
+                (datetime(2026, 12, 13, 12, 30, 0, tzinfo=timezone.utc), 'api'),
+                (datetime(2026, 12, 13, 13, 0, 0, tzinfo=timezone.utc), 'worker')
+            ]
+            cursor.executemany(
+                "INSERT INTO events (timestamp, service) VALUES (%s, %s)",
+                inserts
+            )
+            result = db.count_events_by_service(self.connection, datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc), datetime(2026, 12, 13, 13, 0, tzinfo=timezone.utc))
+            self.assertEqual(result, [('api', 2), ('payments', 2)])
+            new_window_result = db.count_events_by_service(self.connection, datetime(2026, 12, 13, 14, 0, tzinfo=timezone.utc), datetime(2026, 12, 13, 15, 0, tzinfo=timezone.utc))
+            self.assertEqual(new_window_result, [])
