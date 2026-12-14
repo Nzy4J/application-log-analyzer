@@ -3,6 +3,7 @@
 
 import argparse
 import sys
+from datetime import datetime, timezone
 from logtool.parser import read_lines
 from logtool.filters import filter_records
 from logtool.summary import summarize_records
@@ -11,12 +12,16 @@ from logtool.csv_parser import read_csv
 
 def build_parser():
     """Build and return the command-line argument parser."""
-    parser = argparse.ArgumentParser(description="Analyze application logs or import them into PostgreSQL.")
-    parser.add_argument("path", help="Path to log file")
-    parser.add_argument("--level", choices=["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"], help="Filter logs by exact level")
+    parser = argparse.ArgumentParser(description="Analyze log files, import events into PostgreSQL, or report event counts.")
+    parser.add_argument("path", nargs="?", help="Path to log file.")
+    parser.add_argument("--level", choices=["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"], help="Filter logs by exact level.")
     parser.add_argument("--service", help="Filter logs by service. Matching is exact and case-sensitive.")
-    parser.add_argument("--format", choices=["jsonl", "csv"], default="jsonl", help="Input format (default: jsonl)")
-    parser.add_argument("--import", action="store_true", dest="import_mode", help="Import valid log events into PostgreSQL. Cannot be combined with --level or --service.")
+    parser.add_argument("--format", choices=["jsonl", "csv"], help="Input format (default: jsonl).")
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--import", action="store_true", dest="import_mode", help="Import valid log events into PostgreSQL. Cannot be combined with --level or --service.")
+    mode_group.add_argument("--report", action="store_true", dest="report_mode", help="Count PostgreSQL events by service in a time window.")
+    parser.add_argument("--start", help="Inclusive start of the time window for reporting (ISO 8601 timestamp with Z or an explicit UTC offset).")
+    parser.add_argument("--end", help="Exclusive end of the time window for reporting (ISO 8601 timestamp with Z or an explicit UTC offset).")
     return parser
 
 
@@ -70,18 +75,75 @@ def run_import(path, input_format):
     return 0
 
 
+def run_report(start, end):
+    """Print PostgreSQL event counts by service for a UTC time window.
+
+    Return 0 on success, including an empty report. Return 1 and print a
+    diagnostic to stderr if Psycopg is unavailable or the database call fails.
+    """
+    try:
+        import psycopg
+    except ImportError:
+        print("Psycopg is not installed. Report mode requires Psycopg", file=sys.stderr)
+        return 1
+
+    from logtool.db import count_events_by_service
+
+    try:
+        with psycopg.connect() as connection:
+            rows = count_events_by_service(connection, start, end)
+    except psycopg.Error:
+        print("PostgreSQL report failed.", file=sys.stderr)
+        return 1
+
+    print(f"Start: {start.isoformat()} End: {end.isoformat()}")
+    if not rows:
+        print("No events in the requested window.")
+    else:
+        print("By service:")
+        for service, count in rows:
+            print(f"  {service}: {count}")
+    return 0
+
+
 def main(argv=None):
-    """Parse CLI arguments and run file analysis or a PostgreSQL import."""
+    """Parse CLI arguments and run file analysis, import, or reporting."""
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.report_mode:
+        if args.path is not None or args.format is not None or args.level is not None or args.service is not None:
+            parser.error("--report cannot be combined with a file path, --format, --level, or --service")
+        if args.start is None or args.end is None:
+            parser.error("--report requires --start and --end")
+        try:
+            start = datetime.fromisoformat(args.start)
+            end = datetime.fromisoformat(args.end)
+        except ValueError:
+            parser.error("--start and --end must be valid timestamps with Z or a UTC offset")
+        if start.tzinfo is None or end.tzinfo is None:
+            parser.error("--start and --end must include a timezone")
+        try:
+            start = start.astimezone(timezone.utc)
+            end = end.astimezone(timezone.utc)
+        except OverflowError:
+            parser.error("--start and --end must both be in range")
+        if start >= end:
+            parser.error("--start must be before --end")
+        return run_report(start, end)
+    else:
+        if args.start is not None or args.end is not None:
+            parser.error("--start and --end can only be used with --report")
+        if args.path is None:
+            parser.error("a file path is required for analysis or import")
     if args.import_mode and (args.level is not None or args.service is not None):
         parser.error("--import cannot be combined with --level or --service")
 
+    input_format = args.format or "jsonl"
     if args.import_mode:
-        return run_import(args.path, args.format)
+        return run_import(args.path, input_format)
 
     try:
-        if args.format == "csv":
+        if input_format == "csv":
             records, errors = read_csv(args.path)
         else:
             records, errors = read_lines(args.path)

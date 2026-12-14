@@ -1,6 +1,7 @@
 # Application Log Analyzer
 
-A Python command-line tool for validating, filtering, summarizing, and importing structured application logs.
+A Python command-line tool for validating, filtering, summarizing, and importing
+structured application logs, with PostgreSQL reports for stored events.
 
 ## Status
 
@@ -8,8 +9,8 @@ The current development version supports UTF-8 JSON Lines and CSV input,
 shared record validation, exact level and service filters, and summaries
 by level, service, and exact message.
 
-The CLI can also import validated JSON Lines and CSV events into PostgreSQL
-using `--import`. PostgreSQL reporting commands are planned.
+The CLI can import validated JSON Lines and CSV events into PostgreSQL using
+`--import` and count stored events by service over a time window using `--report`.
 
 The initial release, [v0.1.0](https://github.com/Nzy4J/application-log-analyzer/releases/tag/v0.1.0),
 supports JSON Lines input. CSV support and the automated GitHub Actions
@@ -55,8 +56,9 @@ Local development and testing use Python 3.12.3 on WSL Ubuntu.
 The automated workflow uses Python 3.12 on GitHub's Ubuntu runner.
 
 File analysis and the default test run use only the Python standard library.
-PostgreSQL import mode and the opt-in PostgreSQL integration tests require
-Psycopg and a PostgreSQL database with the project schema loaded.
+PostgreSQL import and report modes require Psycopg and a PostgreSQL database
+with the project schema loaded. The opt-in PostgreSQL integration tests use
+the same dependencies.
 
 Clone the repository and enter its root directory:
 
@@ -281,6 +283,42 @@ outcome messages go to stdout.
 | `1` | The import reported errors. `Import committed with skipped rows.` means valid rows were saved. `File already imported.` means the repeat added no events, even if it reported row errors again. |
 | `2` | Command-line arguments were invalid. |
 
+### Report event counts by service
+
+After importing `examples/sample.jsonl`, run this command with the same
+PostgreSQL connection settings. If you used the subshell in the import
+example, run the report command inside it while those settings are active.
+
+```bash
+PYTHONPATH=src python -m logtool.cli --report --start 2026-11-20T14:00:00Z --end 2026-11-20T14:01:00Z
+```
+
+If the database contains only the imported JSON Lines sample events in that
+window, the report prints:
+
+```text
+Start: 2026-11-20T14:00:00+00:00 End: 2026-11-20T14:01:00+00:00
+By service:
+  checkout: 3
+  payments: 3
+```
+
+Both bounds must include `Z` or an explicit UTC offset, and the start must be
+before the end. The window includes the start and excludes the end. The report
+displays the bounds in UTC and counts stored events from all levels, grouped
+and ordered by service.
+
+Report mode takes no file path and cannot be combined with `--import`,
+`--format`, `--level`, or `--service`. The `--start` and `--end` options
+are available only in report mode. Results go to stdout and diagnostics go
+to stderr.
+
+| Status | Meaning in report mode |
+|---|---|
+| `0` | The report completed. An empty window prints `No events in the requested window.` |
+| `1` | Psycopg was unavailable or the database operation failed. |
+| `2` | Command-line arguments were invalid. |
+
 ## Running tests
 
 Run test discovery with the default setup:
@@ -322,8 +360,10 @@ Tests cover:
 - Message output ordered by descending frequency with alphabetical tie-breaking.
 - CLI arguments, format selection, help, output formatting, diagnostics, and exit statuses.
 - CLI import argument validation, outcome messages, and exit statuses with mocked dependencies.
+- CLI report argument validation, UTC conversion, output, and error handling with mocked dependencies.
 - File importer behavior with a mocked database writer.
-- PostgreSQL writes, repeat imports, rollback, and concurrent writes in the opt-in integration tests.
+- PostgreSQL writes, repeat imports, rollback, concurrent writes, and time-window
+  service counts in the opt-in integration tests.
 
 File-processing tests create temporary files rather than depending on
 the example files.
@@ -370,7 +410,6 @@ The workflow is defined in [tests.yml](.github/workflows/tests.yml).
 ## Planned extensions
 
 - Expanded edge-case tests and broader Python and operating-system coverage.
-- CLI commands for PostgreSQL reporting.
 - Docker and Compose setup.
 - Configurable data minimization and retention controls.
 
