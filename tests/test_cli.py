@@ -10,8 +10,9 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from types import ModuleType
+from datetime import datetime, timezone
 
-from logtool.cli import main, build_parser, run_import
+from logtool.cli import main, build_parser, run_import, run_report
 
 class TestBuildParser(unittest.TestCase):
     def test_path_only(self):
@@ -20,7 +21,7 @@ class TestBuildParser(unittest.TestCase):
         self.assertEqual(args.path, "examples/mixed.jsonl")
         self.assertIsNone(args.level)
         self.assertIsNone(args.service)
-        self.assertEqual(args.format, "jsonl")
+        self.assertIsNone(args.format)
 
     def test_level_filter(self):
         parser = build_parser()
@@ -42,15 +43,6 @@ class TestBuildParser(unittest.TestCase):
         self.assertEqual(args.path, "examples/mixed.jsonl")
         self.assertEqual(args.level, "ERROR")
         self.assertEqual(args.service, "payments")
-
-    def test_missing_path(self):
-        parser = build_parser()
-        stream = StringIO()
-        with redirect_stderr(stream):
-            with self.assertRaises(SystemExit) as caught:
-                parser.parse_args([])
-        self.assertEqual(caught.exception.code, 2)
-        self.assertIn("the following arguments are required: path", stream.getvalue())
 
     def test_invalid_level(self):
         parser = build_parser()
@@ -104,12 +96,16 @@ class TestBuildParser(unittest.TestCase):
         stdout_value = stdout_stream.getvalue()
         stderr_value = stderr_stream.getvalue()
         self.assertEqual(caught.exception.code, 0)
-        self.assertIn("Analyze application logs or import them into PostgreSQL.", stdout_value)
+        self.assertIn("Analyze log files, import events into PostgreSQL, or report event counts.", " ".join(stdout_value.split()))
         self.assertIn("--level", stdout_value)
         self.assertIn("--service", stdout_value)
         self.assertIn("path", stdout_value)
         self.assertEqual(stderr_value, "")
         self.assertIn("--format", stdout_value)
+        self.assertIn("--import", stdout_value)
+        self.assertIn("--report", stdout_value)
+        self.assertIn("--start", stdout_value)
+        self.assertIn("--end", stdout_value)
 
     def test_explicit_jsonl_format(self):
         parser = build_parser()
@@ -614,6 +610,29 @@ class TestMain(unittest.TestCase):
             self.assertEqual(status, 1)
             mock_writer.assert_called_once_with("unused.csv", "csv")
 
+    def test_missing_path(self):
+        cases = []
+        cases.append((
+            "analysis without a path",
+            [],
+            "a file path is required for analysis or import"
+        ))
+        cases.append((
+            "import without a path",
+            ["--import"],
+            "a file path is required for analysis or import"
+        ))
+
+        for label, argv, diagnosis in cases:
+            with self.subTest(case=label):
+                stream = StringIO()
+                with redirect_stderr(stream):
+                    with self.assertRaises(SystemExit) as caught:
+                        main(argv)
+                stream_value = stream.getvalue()
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn(diagnosis, stream_value)
+
 
 class TestRunImport(unittest.TestCase):
     def test_import_commits_clean_file(self):
@@ -691,3 +710,241 @@ class TestRunImport(unittest.TestCase):
             self.assertEqual(stdout_stream.getvalue(), "")
             self.assertEqual(stderr_stream.getvalue(), "PostgreSQL import failed.\n")
         fake_psycopg.connect.assert_called_once_with()
+
+
+class TestRunReport(unittest.TestCase):
+    def test_report_prints_service_counts(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        fake_psycopg.Error = RuntimeError
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.db.count_events_by_service", return_value=[("api", 2), ("payments", 2)]) as mock_count:
+                start = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+                end = datetime(2026, 12, 13, 13, 0, tzinfo=timezone.utc)
+                stdout_stream = StringIO()
+                stderr_stream = StringIO()
+                out_expected = (
+                    "Start: 2026-12-13T12:00:00+00:00 End: 2026-12-13T13:00:00+00:00\n"
+                    "By service:\n"
+                    "  api: 2\n"
+                    "  payments: 2\n"
+                )
+                with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                    status = run_report(start, end)
+                self.assertEqual(status, 0)
+                mock_count.assert_called_once_with(fake_psycopg.connect.return_value.__enter__.return_value, start, end)
+                self.assertEqual(stdout_stream.getvalue(), out_expected)
+                self.assertEqual(stderr_stream.getvalue(), "")
+
+    def test_report_prints_empty_window(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        fake_psycopg.Error = RuntimeError
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.db.count_events_by_service", return_value=[]):
+                start = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+                end = datetime(2026, 12, 13, 13, 0, tzinfo=timezone.utc)
+                stdout_stream = StringIO()
+                stderr_stream = StringIO()
+                out_expected = (
+                    "Start: 2026-12-13T12:00:00+00:00 End: 2026-12-13T13:00:00+00:00\n"
+                    "No events in the requested window.\n"
+                )
+                with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                    status = run_report(start, end)
+                self.assertEqual(status, 0)
+                self.assertEqual(stdout_stream.getvalue(), out_expected)
+                self.assertEqual(stderr_stream.getvalue(), "")
+
+    def test_report_reports_database_failure_safely(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock(side_effect=RuntimeError("internal database details"))
+        fake_psycopg.Error = RuntimeError
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            start = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+            end = datetime(2026, 12, 13, 13, 0, tzinfo=timezone.utc)
+            stdout_stream = StringIO()
+            stderr_stream = StringIO()
+            with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                status = run_report(start, end)
+            self.assertEqual(status, 1)
+            self.assertEqual(stdout_stream.getvalue(), "")
+            self.assertEqual(stderr_stream.getvalue(), "PostgreSQL report failed.\n")
+
+    def test_report_requires_psycopg(self):
+        with patch.dict(sys.modules, {"psycopg": None}):
+            start = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+            end = datetime(2026, 12, 13, 13, 0, tzinfo=timezone.utc)
+            stdout_stream = StringIO()
+            stderr_stream = StringIO()
+            with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                status = run_report(start, end)
+            self.assertEqual(status, 1)
+            self.assertEqual(stdout_stream.getvalue(), "")
+            self.assertEqual(stderr_stream.getvalue(), "Psycopg is not installed. Report mode requires Psycopg\n")
+
+
+class TestReportCLI(unittest.TestCase):
+    def test_report_dispatches_with_utc_bounds(self):
+        start_text = "2026-12-13T07:00:00-05:00"
+        end_text = "2026-12-13T13:00:00Z"
+        start = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 13, 13, 0, tzinfo=timezone.utc)
+        with patch("logtool.cli.run_report", return_value=1) as mock_run_report:
+            status = main(["--report", "--start", start_text, "--end", end_text])
+            mock_run_report.assert_called_once_with(start, end)
+            actual_start, actual_end = mock_run_report.call_args.args
+        self.assertEqual(actual_start.tzinfo, timezone.utc)
+        self.assertEqual(actual_end.tzinfo, timezone.utc)
+        self.assertEqual(status, 1)
+
+
+    def test_report_requires_both_bounds(self):
+        cases = []
+        cases.append(("missing end", ["--report", "--start", "2026-12-13T12:00:00Z"]))
+        cases.append(("missing start", ["--report", "--end", "2026-12-13T13:00:00Z"]))
+
+        for label, argv in cases:
+            with self.subTest(case=label):
+                stderr_stream = StringIO()
+                with patch("logtool.cli.run_report") as mock_run_report:
+                    with redirect_stderr(stderr_stream):
+                        with self.assertRaises(SystemExit) as raised:
+                            main(argv)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("--report requires --start and --end", stderr_stream.getvalue())
+                mock_run_report.assert_not_called()
+
+
+    def test_report_rejects_invalid_windows(self):
+        cases = []
+        cases.append((
+            "malformed start",
+            [
+                "--report",
+                "--start",
+                "not-a-date",
+                "--end",
+                "2026-12-13T13:00:00Z"
+            ],
+            "--start and --end must be valid timestamps with Z or a UTC offset"
+        ))
+        cases.append((
+            "start without offset",
+            [
+                "--report",
+                "--start",
+                "2026-12-13T12:00:00",
+                "--end",
+                "2026-12-13T13:00:00Z"
+            ],
+            "--start and --end must include a timezone"
+        ))
+        cases.append((
+            "reversed window",
+            [
+                "--report",
+                "--start",
+                "2026-12-13T14:00:00Z",
+                "--end",
+                "2026-12-13T13:00:00Z"
+            ],
+            "--start must be before --end"
+        ))
+        cases.append((
+            "equal instants",
+            [
+                "--report",
+                "--start",
+                "2026-12-13T07:00:00-05:00",
+                "--end",
+                "2026-12-13T12:00:00Z"
+            ],
+            "--start must be before --end"
+        ))
+        cases.append((
+            "out of range",
+            [
+                "--report",
+                "--start",
+                "0001-01-01T00:00:00+01:00",
+                "--end",
+                "2026-12-13T12:00:00Z"
+            ],
+            "--start and --end must both be in range"
+        ))
+
+        for label, argv, diagnostic in cases:
+            with self.subTest(case=label):
+                stderr_stream = StringIO()
+                with patch("logtool.cli.run_report") as mock_run_report:
+                    with redirect_stderr(stderr_stream):
+                        with self.assertRaises(SystemExit) as raised:
+                            main(argv)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn(diagnostic, stderr_stream.getvalue())
+                mock_run_report.assert_not_called()
+
+    def test_report_rejects_file_arguments_and_import(self):
+        base_argv = [
+            "--report",
+            "--start", "2026-12-13T12:00:00Z",
+            "--end", "2026-12-13T13:00:00Z",
+        ]
+        cases = []
+        cases.append((
+            "file path",
+            base_argv + ["sample.jsonl"]
+        ))
+        cases.append((
+            "explicit format",
+            base_argv + ["--format", "jsonl"],
+        ))
+        cases.append((
+            "level filter",
+            base_argv + ["--level", "INFO"],
+        ))
+        cases.append((
+            "empty service filter",
+            base_argv + ["--service", ""],
+        ))
+        cases.append((
+            "import mode",
+            base_argv + ["--import"],
+        ))
+
+        for label, argv in cases:
+            with self.subTest(case=label):
+                stderr_stream = StringIO()
+                with patch("logtool.cli.run_report") as mock_run_report:
+                    with redirect_stderr(stderr_stream):
+                        with self.assertRaises(SystemExit) as raised:
+                            main(argv)
+                self.assertEqual(raised.exception.code, 2)
+                mock_run_report.assert_not_called()
+                if label == "import mode":
+                    self.assertIn("--import", stderr_stream.getvalue().splitlines()[-1])
+                    self.assertIn("--report", stderr_stream.getvalue().splitlines()[-1])
+                else:
+                    self.assertIn("--report cannot be combined with a file path, --format, --level, or --service", stderr_stream.getvalue())
+
+    def test_report_bounds_are_rejected_in_file_modes(self):
+        cases = []
+        cases.append((
+            "analysis with --start", ["sample.jsonl", "--start", "2026-12-13T12:00:00Z"]
+        ))
+        cases.append((
+            "import with --end", ["sample.jsonl", "--import", "--end", "2026-12-13T13:00:00Z"]
+        ))
+
+        for label, argv in cases:
+            with self.subTest(case=label):
+                stderr_stream = StringIO()
+                with patch("logtool.cli.read_lines") as mock_read_lines, patch("logtool.cli.run_import") as mock_run_import:
+                    with redirect_stderr(stderr_stream):
+                        with self.assertRaises(SystemExit) as raised:
+                            main(argv)
+                self.assertEqual(raised.exception.code, 2)
+                mock_run_import.assert_not_called()
+                mock_read_lines.assert_not_called()
+                self.assertIn("--start and --end can only be used with --report", stderr_stream.getvalue())
