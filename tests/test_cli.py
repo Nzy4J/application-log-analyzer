@@ -711,6 +711,61 @@ class TestRunImport(unittest.TestCase):
             self.assertEqual(stderr_stream.getvalue(), "PostgreSQL import failed.\n")
         fake_psycopg.connect.assert_called_once_with()
 
+    def test_import_requires_psycopg(self):
+        with patch.dict(sys.modules, {"psycopg": None}):
+            stdout_stream = StringIO()
+            stderr_stream = StringIO()
+            with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                status = run_import("unused.jsonl", "jsonl")
+            self.assertEqual(status, 1)
+            self.assertEqual(stdout_stream.getvalue(), "")
+            self.assertEqual(stderr_stream.getvalue(), "Psycopg is not installed. Import mode requires Psycopg\n")
+
+    def test_import_reports_file_read_failure_safely(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        fake_psycopg.Error = RuntimeError
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.importer.import_file", side_effect=OSError("synthetic private file detail")):
+                stdout_stream = StringIO()
+                stderr_stream = StringIO()
+                with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                    status = run_import("unused.jsonl", "jsonl")
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout_stream.getvalue(), "")
+        self.assertEqual(stderr_stream.getvalue(), "Error importing unused.jsonl: could not read the file\n")
+
+    def test_import_reports_invalid_utf8_safely(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        fake_psycopg.Error = RuntimeError
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.importer.import_file", side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")):
+                stdout_stream = StringIO()
+                stderr_stream = StringIO()
+                with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                    status = run_import("unused.jsonl", "jsonl")
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout_stream.getvalue(), "")
+        self.assertEqual(stderr_stream.getvalue(), "Error importing unused.jsonl: file is not valid UTF-8\n")
+
+    def test_import_reports_duplicate_file_with_skipped_rows(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        fake_psycopg.Error = RuntimeError
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.importer.import_file", return_value=(False, [(2, "Invalid JSON")])):
+                stdout_stream = StringIO()
+                stderr_stream = StringIO()
+                with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                    status = run_import("unused.jsonl", "jsonl")
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout_stream.getvalue(), "File already imported.\n")
+        self.assertEqual(stderr_stream.getvalue(), "unused.jsonl:2: Invalid JSON\n")
+
 
 class TestRunReport(unittest.TestCase):
     def test_report_prints_service_counts(self):
