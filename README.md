@@ -55,9 +55,9 @@ and error-handling behavior.
 Local development and testing use Python 3.12.3 on WSL Ubuntu.
 The automated workflow uses Python 3.12 on GitHub's Ubuntu runner.
 
-File analysis and the default test run use only the Python standard library.
+File analysis and the default local test run use only the Python standard library.
 PostgreSQL import and report modes require Psycopg and a PostgreSQL database
-with the project schema loaded. The opt-in PostgreSQL integration tests use
+with the project schema loaded. The PostgreSQL integration tests use
 the same dependencies.
 
 Clone the repository and enter its root directory:
@@ -130,7 +130,7 @@ For an existing PostgreSQL installation, use your own database and login
 role. The import role needs access to the project's tables and their ID
 sequences.
 
-Keep database passwords out of the repository.
+Keep local and production database passwords out of the repository.
 
 ## Usage
 
@@ -435,23 +435,30 @@ Tests cover:
 - CLI report argument validation, UTC conversion, output, and error handling with mocked dependencies.
 - File importer behavior with a mocked database writer.
 - PostgreSQL writes, repeat imports, rollback, concurrent writes, and time-window
-  service counts in the opt-in integration tests.
+  service counts in the integration tests.
 
 File-processing tests create temporary files rather than depending on
 the example files.
 
 ### Automated checks
 
-GitHub Actions runs test discovery on pushes and pull requests using Python
-3.12 on an Ubuntu runner. The workflow uses the default test setup, so
-PostgreSQL integration tests are skipped.
+GitHub Actions runs the complete test suite on pushes and pull requests using
+Python 3.12 on an Ubuntu runner, including the PostgreSQL integration tests.
 
-The workflow checks out the repository, configures Python, sets
-`PYTHONPATH=src`, and runs the following command.
+The workflow:
+
+1. Starts a PostgreSQL 16 service container and waits for it to become healthy.
+2. Checks out the repository and configures Python.
+3. Installs Psycopg with its binary extra.
+4. Loads the project schema into the temporary test database.
+5. Sets `PYTHONPATH=src` and `LOGTOOL_TEST_PASSWORD` and runs test discovery.
 
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+The workflow uses a disposable test credential for its temporary PostgreSQL
+service. Each job starts with a fresh test database.
 
 View results in the repository's [Actions tab](https://github.com/Nzy4J/application-log-analyzer/actions)
 or in a pull request's checks.
@@ -482,7 +489,6 @@ The workflow is defined in [tests.yml](.github/workflows/tests.yml).
 ## Planned extensions
 
 - Expanded edge-case tests and broader Python and operating-system coverage.
-- PostgreSQL integration testing in GitHub Actions.
 - Docker and Compose setup.
 - Configurable data minimization and retention controls.
 
