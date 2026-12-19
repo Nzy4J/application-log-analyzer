@@ -72,6 +72,66 @@ the repository root.
 
 `PYTHONPATH=src` tells Python where to find the `logtool` package.
 
+### PostgreSQL setup
+
+The database workflow has been verified with PostgreSQL 16.16 and
+Psycopg 3.3.10 on WSL Ubuntu.
+
+Install PostgreSQL, its `psql` client, and Python virtual environment support
+if they are not already available. On Ubuntu, virtual environment support
+for Python 3.12 is provided by the `python3.12-venv` package.
+
+Create and activate a Python virtual environment, then install Psycopg:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install "psycopg[binary]"
+```
+
+Ensure PostgreSQL is running:
+
+```bash
+pg_isready
+```
+
+For a new local development database, open `psql` as the PostgreSQL
+administrative user:
+
+```bash
+sudo -u postgres psql
+```
+
+Create a dedicated login role and database:
+
+```sql
+CREATE ROLE logtool_test LOGIN;
+\password logtool_test
+CREATE DATABASE logtool_test OWNER logtool_test;
+\q
+```
+
+The `\password` command prompts for a password without displaying it.
+The new role owns the database and can create the project's tables.
+
+Load the [project schema](sql/schema.sql) once into the new database:
+
+```bash
+psql -h 127.0.0.1 -p 5432 \
+    -U logtool_test -d logtool_test \
+    -v ON_ERROR_STOP=1 -1 -f sql/schema.sql
+```
+
+Enter the database role's password when prompted. Successful schema loading
+prints two `CREATE TABLE` messages. The options stop execution on a SQL error
+and load the schema within one transaction.
+
+For an existing PostgreSQL installation, use your own database and login
+role. The import role needs access to the project's tables and their ID
+sequences.
+
+Keep database passwords out of the repository.
+
 ## Usage
 
 Display help:
@@ -230,28 +290,17 @@ echo $?
 
 ### Import into PostgreSQL
 
-Use a running PostgreSQL server, a database, and a login role with access to
-that database. In your Python virtual environment, install the driver:
+After completing the PostgreSQL setup, activate the virtual environment
+and specify the database destination using the standard PostgreSQL connection
+environment variables.
+
+The following example imports the JSON Lines sample and reports its event
+counts by service. The password prompt hides the password, and the subshell
+keeps the connection settings scoped to the commands inside the parentheses.
 
 ```bash
-python -m pip install "psycopg[binary]"
-```
+source .venv/bin/activate
 
-Set `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER` for the destination. For a
-new database, load the [project schema](sql/schema.sql) once using a role
-allowed to create tables. Use the same destination settings when importing.
-The import role needs access to the tables and their ID sequences.
-
-```bash
-psql -v ON_ERROR_STOP=1 -1 -f sql/schema.sql
-```
-
-The following example uses the local `logtool_test` database and role after
-the schema has been loaded. The prompt reads the database password without
-echoing it. The connection settings are scoped to the commands inside the
-parentheses.
-
-```bash
 (
   export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=logtool_test PGUSER=logtool_test
   read -rs -p "PostgreSQL password: " PGPASSWORD
@@ -259,14 +308,32 @@ parentheses.
   export PGPASSWORD
 
   PYTHONPATH=src python -m logtool.cli examples/sample.jsonl --import
+
+  PYTHONPATH=src python -m logtool.cli --report \
+    --start 2026-11-20T14:00:00Z \
+    --end 2026-11-20T14:01:00Z
 )
 ```
 
-Keep passwords out of the repository. JSON Lines is the default. To import
-the CSV sample, use `examples/sample.csv --import --format csv` in the same
-command. Import mode rejects `--level` and `--service`.
+On a newly initialized database, the expected output after entering the
+password is:
+
+```text
+Import committed.
+Start: 2026-11-20T14:00:00+00:00 End: 2026-11-20T14:01:00+00:00
+By service:
+  checkout: 3
+  payments: 3
+```
+
+JSON Lines is the default. To import the CSV sample, use
+`examples/sample.csv --import --format csv` in the import command.
+Import mode rejects `--level` and `--service`.
 
 PostgreSQL stores the timestamp, level, and service for each valid event.
+Messages, additional input fields, and rejected records are excluded from
+database storage.
+
 Importing byte-for-byte identical file contents again leaves the stored event
 count unchanged. The JSON Lines and CSV samples have different file contents,
 so importing both counts their events separately.
@@ -285,23 +352,16 @@ outcome messages go to stdout.
 
 ### Report event counts by service
 
-After importing `examples/sample.jsonl`, run this command with the same
-PostgreSQL connection settings. If you used the subshell in the import
-example, run the report command inside it while those settings are active.
+The report command counts stored events within a requested time window:
 
 ```bash
-PYTHONPATH=src python -m logtool.cli --report --start 2026-11-20T14:00:00Z --end 2026-11-20T14:01:00Z
+PYTHONPATH=src python -m logtool.cli --report \
+    --start 2026-11-20T14:00:00Z \
+    --end 2026-11-20T14:01:00Z
 ```
 
-If the database contains only the imported JSON Lines sample events in that
-window, the report prints:
-
-```text
-Start: 2026-11-20T14:00:00+00:00 End: 2026-11-20T14:01:00+00:00
-By service:
-  checkout: 3
-  payments: 3
-```
+Run it with the PostgreSQL connection settings active, as shown in the
+import example.
 
 Both bounds must include `Z` or an explicit UTC offset, and the start must be
 before the end. The window includes the start and excludes the end. The report
@@ -328,11 +388,23 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
 PostgreSQL integration tests are discovered but skipped unless
-`LOGTOOL_TEST_PASSWORD` is set. To run them locally, use a Python environment
-with Psycopg and a local PostgreSQL database and role both named `logtool_test`.
-The tests connect to `127.0.0.1:5432` and expect the database to have the
-[project schema](sql/schema.sql) loaded. Set the password privately in the
-test process environment, then run the same discovery command.
+`LOGTOOL_TEST_PASSWORD` is set. To run them locally, complete the PostgreSQL
+setup above. The tests connect to `127.0.0.1:5432` using the database and
+role both named `logtool_test`.
+
+Run the complete suite, including PostgreSQL integration tests:
+
+```bash
+source .venv/bin/activate
+
+(
+  read -rs -p "PostgreSQL test password: " LOGTOOL_TEST_PASSWORD
+  printf '\n'
+  export LOGTOOL_TEST_PASSWORD
+
+  PYTHONPATH=src python -m unittest discover -s tests -v
+)
+```
 
 Run only the CLI tests:
 
@@ -410,6 +482,7 @@ The workflow is defined in [tests.yml](.github/workflows/tests.yml).
 ## Planned extensions
 
 - Expanded edge-case tests and broader Python and operating-system coverage.
+- PostgreSQL integration testing in GitHub Actions.
 - Docker and Compose setup.
 - Configurable data minimization and retention controls.
 
@@ -423,7 +496,8 @@ personal or confidential information.
 - `examples/mixed.jsonl`: deliberately malformed records alongside valid input
   for diagnostic demonstrations.
 
-Data minimization and redaction are not yet implemented. File-analysis
+PostgreSQL imports minimize stored event data to timestamp, level, and service.
+Configurable field redaction and retention controls are planned. File-analysis
 summaries and diagnostics can include source log content, so avoid publishing
 captured output containing sensitive data.
 
