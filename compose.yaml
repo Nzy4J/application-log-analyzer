@@ -14,5 +14,17 @@ services:
       timeout: 3s
       retries: 10
 
+  app:
+    build: .
+    environment:
+      PGHOST: db
+      PGPORT: 5432
+      PGUSER: logtool
+      PGDATABASE: logtool
+      PGPASSWORD: "${LOGTOOL_DB_PASSWORD:?Set LOGTOOL_DB_PASSWORD}"
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   db_data:
