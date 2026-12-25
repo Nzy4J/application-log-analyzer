@@ -3,38 +3,20 @@
 A Python command-line tool for validating, filtering, summarizing, and importing
 structured application logs, with PostgreSQL reports for stored events.
 
-## Status
+## Overview
 
-The current development version supports UTF-8 JSON Lines and CSV input,
-shared record validation, exact level and service filters, and summaries
-by level, service, and exact message.
+- **Analyze a file.** Validate UTF-8 JSON Lines or CSV, filter by exact level
+  or service, and summarize matching records by level, service, and message.
+- **Import and report.** Import valid events into PostgreSQL and count stored
+  events by service over a time window.
+- **Run in Docker.** Analyze files in a container, or use Compose to run the
+  CLI alongside PostgreSQL with persistent storage.
 
-The CLI can import validated JSON Lines and CSV events into PostgreSQL using
-`--import` and count stored events by service over a time window using `--report`.
+For local Python or PostgreSQL setup, see [Development setup](#development-setup).
+For container commands, see [Docker and Compose](#docker-and-compose).
 
-The application can also run in Docker, with Compose providing a PostgreSQL
-service and persistent database storage for imports and reports.
-
-The initial release, [v0.1.0](https://github.com/Nzy4J/application-log-analyzer/releases/tag/v0.1.0),
-supports JSON Lines input. CSV support and the automated GitHub Actions
-workflow were added after that release.
-
-## Goal
-
-Make structured application logs easier to inspect through clear diagnostics,
-targeted filtering, and summaries of matching records.
-
-## First milestone: v0.1.0
-
-The initial release includes:
-
-- JSON Lines reading and required-field validation.
-- Diagnostics for malformed records, with physical source line numbers.
-- Continued processing after invalid records.
-- Exact level and service filtering.
-- Summaries by level, service, and exact message.
-- Synthetic sample logs and automated tests.
-- Setup, usage, and limitations documentation.
+See [GitHub Releases](https://github.com/Nzy4J/application-log-analyzer/releases)
+for version history and release notes.
 
 ## Input formats
 
@@ -445,9 +427,10 @@ JSON Lines is the default. To import the CSV sample, use
 `examples/sample.csv --import --format csv` in the import command.
 Import mode rejects `--level` and `--service`.
 
-PostgreSQL stores the timestamp, level, and service for each valid event.
-Messages, additional input fields, and rejected records are excluded from
-database storage.
+PostgreSQL stores the timestamp, level, and service for each valid event,
+plus a file digest per successful import for repeat detection. Messages,
+additional input fields, and rejected records are excluded from database
+storage.
 
 Importing byte-for-byte identical file contents again leaves the stored event
 count unchanged. The JSON Lines and CSV samples have different file contents,
@@ -456,13 +439,14 @@ so importing both counts their events separately.
 Recoverable row errors allow valid rows to commit together. An unreadable
 file, invalid UTF-8, an invalid or missing CSV header, or a stopping CSV
 parsing error prevents the import from writing. Import row diagnostics go
-to stderr and give the path, starting line number, and reason. Import
-outcome messages go to stdout.
+to stderr and give the path, starting line number, and reason. The reason
+omits raw records and supplied field values. Paths can still contain
+sensitive information. Import outcome messages go to stdout.
 
 | Status | Meaning in import mode |
 |---|---|
 | `0` | The file was imported or its contents had already been imported, with no row diagnostics. |
-| `1` | The import reported errors. `Import committed with skipped rows.` means valid rows were saved. `File already imported.` means the repeat added no events, even if it reported row errors again. |
+| `1` | The import could not complete, or it encountered rejected rows. `Import committed with skipped rows.` means valid rows were saved. `File already imported.` means the repeat added no events, even if it reported row errors again. |
 | `2` | Command-line arguments were invalid. |
 
 ### Report event counts by service
