@@ -1,12 +1,10 @@
 # Input formats
 
-The current development version supports UTF-8 JSON Lines and comma-separated
+Application Log Analyzer supports UTF-8 JSON Lines and comma-separated
 CSV files. Both formats use the same application-record validation rules.
 
 JSON Lines is selected by default. Use `--format jsonl` to select it explicitly,
 or `--format csv` for CSV input. The filename extension does not select the format.
-
-CSV support was added after v0.1.0; that release supports JSON Lines only.
 
 ## Required fields
 
@@ -139,9 +137,10 @@ The embedded newline is preserved in the message.
 
 The CSV reader uses Python's standard-library CSV parser with `strict=True`.
 
-A parsing error detected by the reader produces an `Invalid CSV:` diagnostic
-and stops further reading. Valid records and diagnostics collected before
-that error are retained.
+A parsing error detected by the reader stops further reading. File analysis
+reports `Invalid CSV:` followed by the parser detail and can summarize valid
+records collected before the error. Import mode reports `Invalid CSV` without
+the parser detail and writes no events.
 
 Processing stops because malformed quoting can make subsequent record
 boundaries unreliable. This differs from a field-count or record-validation
@@ -149,7 +148,8 @@ error, after which processing continues.
 
 ## Diagnostics and line numbers
 
-The CLI writes record and header diagnostics to stderr in this form:
+In file-analysis mode, the CLI writes record and header diagnostics to stderr
+in this form:
 
 ```text
 path:line_number: message
@@ -169,16 +169,25 @@ logs.csv:2: CSV row has 3 fields; expected 4
 logs.csv:3: Field message must contain a non-whitespace character
 ```
 
-The CLI summarizes valid records returned by the reader, even when diagnostics
-are present. A missing or invalid CSV header therefore produces a zero-record
-summary alongside its diagnostic.
+In file-analysis mode, the CLI summarizes valid records returned by the
+reader, even when diagnostics are present. A missing or invalid CSV header
+therefore produces a zero-record summary alongside its diagnostic.
+
+Import mode uses the same line numbers and writes diagnostics to stderr.
+Its diagnostic reasons omit raw records and supplied field values. The
+diagnostics still include the file path. Recoverable row errors allow valid
+records to be imported. A missing or invalid CSV header or a CSV parsing
+error that stops reading prevents all writes, even if earlier rows were valid.
+See [Import into PostgreSQL](../README.md#import-into-postgresql) for import
+outcomes and exit statuses.
 
 ## File failures
 
 File-opening, reading, and UTF-8 decoding errors propagate from the readers
 to the CLI.
 
-The CLI reports a file-level error on stderr and does not produce a summary.
+The CLI reports a file-level error on stderr. File analysis produces no
+summary, and import mode writes no rows.
 
 ## Filtering and grouping
 
