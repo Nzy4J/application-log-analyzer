@@ -1,4 +1,4 @@
-"""Write log imports and query event counts in PostgreSQL."""
+"""Write log imports, query event counts, and delete expired events in PostgreSQL."""
 
 def write_import(connection, file_digest, events):
     """Save a file digest and its validated events in one transaction.
@@ -52,3 +52,34 @@ def count_events_by_service(connection, start, end):
             (start, end)
         )
         return cursor.fetchall()
+
+def count_events_before(connection, cutoff):
+    """Return the number of events strictly earlier than cutoff.
+
+    Cutoff must be a timezone-aware datetime. Database errors propagate
+    to the caller, and the connection remains open.
+    """
+    with connection.transaction():
+        cursor = connection.execute(
+            "SELECT COUNT(*) "
+            "FROM events "
+            "WHERE timestamp < %s",
+            (cutoff,)
+        )
+        (count,) = cursor.fetchone()
+        return count
+
+def delete_events_before(connection, cutoff):
+    """Delete events strictly earlier than cutoff and return the number deleted.
+
+    The connection must be open with no transaction in progress. Cutoff
+    must be a timezone-aware datetime. A database error rolls back the
+    deletion and propagates to the caller. The connection remains open.
+    """
+    with connection.transaction():
+        cursor = connection.execute(
+            "DELETE FROM events "
+            "WHERE timestamp < %s",
+            (cutoff,)
+        )
+    return cursor.rowcount

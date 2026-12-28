@@ -174,3 +174,109 @@ class TestWriteImport(unittest.TestCase):
             self.assertEqual(result, [('api', 2), ('payments', 2)])
             new_window_result = db.count_events_by_service(self.connection, datetime(2026, 12, 13, 14, 0, tzinfo=timezone.utc), datetime(2026, 12, 13, 15, 0, tzinfo=timezone.utc))
             self.assertEqual(new_window_result, [])
+
+    def test_count_events_before_excludes_cutoff_and_leaves_rows(self):
+        cutoff = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            (cutoff - timedelta(seconds=1),),
+            (cutoff,),
+            (cutoff + timedelta(seconds=1),),
+        ]
+        with self.connection.transaction():
+            with self.connection.execute(
+                "CREATE TEMP TABLE events (timestamp timestamptz NOT NULL) ON COMMIT DROP"
+            ) as cursor:
+                cursor.executemany(
+                    "INSERT INTO events (timestamp) VALUES (%s)",
+                    rows
+                )
+            count = db.count_events_before(self.connection, cutoff)
+            self.assertEqual(count, 1)
+
+            with self.connection.execute(
+                "SELECT timestamp FROM events ORDER BY timestamp"
+            ) as cursor:
+                remaining_timestamps = cursor.fetchall()
+            self.assertEqual(remaining_timestamps, rows)
+
+    def test_count_events_before_returns_zero_when_no_rows_match(self):
+        cutoff = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+        with self.connection.transaction():
+            with self.connection.execute(
+                "CREATE TEMP TABLE events (timestamp timestamptz NOT NULL) ON COMMIT DROP"
+            ) as cursor:
+                cursor.execute(
+                    "INSERT INTO events (timestamp) VALUES (%s)",
+                    (cutoff,)
+                )
+            count = db.count_events_before(self.connection, cutoff)
+            self.assertEqual(count, 0)
+
+    def test_delete_events_before_preserves_cutoff_and_later_rows(self):
+        cutoff = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            (cutoff - timedelta(seconds=1),),
+            (cutoff.astimezone(timezone(timedelta(hours=-5))),),
+            (cutoff + timedelta(seconds=1),),
+        ]
+        with self.connection.transaction():
+            with self.connection.execute(
+                "CREATE TEMP TABLE events (timestamp timestamptz NOT NULL) ON COMMIT DROP"
+            ) as cursor:
+                cursor.executemany(
+                    "INSERT INTO events (timestamp) VALUES (%s)",
+                    rows
+                )
+            deleted_count = db.delete_events_before(self.connection, cutoff)
+            self.assertEqual(deleted_count, 1)
+
+            with self.connection.execute(
+                "SELECT timestamp FROM events ORDER BY timestamp"
+            ) as cursor:
+                remaining_timestamps = cursor.fetchall()
+            self.assertEqual(remaining_timestamps, rows[1:])
+
+    def test_delete_events_before_returns_zero_on_repeat(self):
+        cutoff = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+        rows = [
+            (cutoff - timedelta(seconds=1),),
+        ]
+        with self.connection.transaction():
+            with self.connection.execute(
+                "CREATE TEMP TABLE events (timestamp timestamptz NOT NULL) ON COMMIT DROP"
+            ) as cursor:
+                cursor.execute(
+                    "INSERT INTO events (timestamp) VALUES (%s)",
+                    rows[0]
+                )
+            deleted_count = db.delete_events_before(self.connection, cutoff)
+            self.assertEqual(deleted_count, 1)
+            deleted_count = db.delete_events_before(self.connection, cutoff)
+            self.assertEqual(deleted_count, 0)
+
+    def test_delete_events_before_preserves_digest_after_last_event(self):
+        cutoff = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+        events = [
+            (cutoff - timedelta(seconds=3), "INFO", "api"),
+            (cutoff - timedelta(seconds=2), "WARN", "api"),
+            (cutoff - timedelta(seconds=1), "ERROR", "payments"),
+        ]
+        with self.connection.transaction():
+            self.connection.execute(
+                "CREATE TEMP TABLE imports (LIKE public.imports INCLUDING ALL) ON COMMIT DROP"
+            )
+            self.connection.execute(
+                "CREATE TEMP TABLE events (LIKE public.events INCLUDING ALL) ON COMMIT DROP"
+            )
+            write_value = db.write_import(self.connection, self.file_digest, events)
+            self.assertTrue(write_value)
+            deleted_count = db.delete_events_before(self.connection, cutoff)
+            self.assertEqual(deleted_count, 3)
+            write_value = db.write_import(self.connection, self.file_digest, events)
+            self.assertFalse(write_value)
+
+            with self.connection.execute(
+                "SELECT timestamp FROM events"
+            ) as cursor:
+                remaining_timestamps = cursor.fetchall()
+            self.assertEqual(remaining_timestamps, [])
