@@ -20,8 +20,15 @@ def build_parser():
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--import", action="store_true", dest="import_mode", help="Import valid log events into PostgreSQL. Cannot be combined with --level or --service.")
     mode_group.add_argument("--report", action="store_true", dest="report_mode", help="Count PostgreSQL events by service in a time window.")
+    mode_group.add_argument("--cleanup", action="store_true", dest="cleanup_mode", help="Preview or delete PostgreSQL events before a cutoff.")
+    cleanup_group = parser.add_mutually_exclusive_group()
+    cleanup_group.add_argument("--preview", action="store_true", help="Preview the events that would be deleted without actually deleting them.")
+    cleanup_group.add_argument("--apply", action="store_true", help="Actually delete the events instead of just previewing.")
+
     parser.add_argument("--start", help="Inclusive start of the time window for reporting (ISO 8601 timestamp with Z or an explicit UTC offset).")
     parser.add_argument("--end", help="Exclusive end of the time window for reporting (ISO 8601 timestamp with Z or an explicit UTC offset).")
+
+    parser.add_argument("--before", help="Select events strictly earlier than the cutoff (ISO 8601 timestamp with Z or an explicit UTC offset).")
     return parser
 
 
@@ -106,11 +113,71 @@ def run_report(start, end):
     return 0
 
 
+def run_cleanup(before, *, apply):
+    """Print how many events match a UTC cutoff or were deleted.
+
+    With apply=True, delete events strictly earlier than before. With
+    apply=False, preview their count. Return 0 on success, including zero
+    matches, or 1 after printing a diagnostic to stderr on failure.
+    """
+    try:
+        import psycopg
+    except ImportError:
+        print("Psycopg is not installed. Cleanup mode requires Psycopg", file=sys.stderr)
+        return 1
+
+    from logtool.db import count_events_before, delete_events_before
+
+    try:
+        with psycopg.connect() as connection:
+            if apply:
+                count = delete_events_before(connection, before)
+            else:
+                count = count_events_before(connection, before)
+    except psycopg.Error:
+        print("PostgreSQL cleanup failed.", file=sys.stderr)
+        return 1
+
+    if apply:
+        print(f"Events deleted: {count}")
+    else:
+        print(f"Events that would be deleted: {count}")
+    print(f"Cutoff (UTC): {before.isoformat()}")
+
+    return 0
+
+
 def main(argv=None):
-    """Parse CLI arguments and run file analysis, import, or reporting."""
+    """Parse CLI arguments and run file analysis, import, reporting, or cleanup."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.report_mode:
+    if not args.cleanup_mode and (args.preview or args.apply or args.before is not None):
+        parser.error("--preview, --apply, and --before can only be used with --cleanup")
+
+    if args.cleanup_mode:
+        if (args.path is not None
+        or args.format is not None
+        or args.level is not None
+        or args.service is not None
+        or args.start is not None
+        or args.end is not None):
+            parser.error("--cleanup cannot be combined with a file path, --format, --level, --service, --start, or --end.")
+        if not (args.preview or args.apply):
+            parser.error("--cleanup requires either --preview or --apply")
+        if args.before is None:
+            parser.error("--cleanup requires --before value.")
+        try:
+            before = datetime.fromisoformat(args.before)
+        except ValueError:
+            parser.error("--before must be a valid timestamp with Z or a UTC offset")
+        if before.tzinfo is None:
+            parser.error("--before must include a timezone")
+        try:
+            before = before.astimezone(timezone.utc)
+        except OverflowError:
+            parser.error("--before must be in range")
+        return run_cleanup(before, apply=args.apply)
+    elif args.report_mode:
         if args.path is not None or args.format is not None or args.level is not None or args.service is not None:
             parser.error("--report cannot be combined with a file path, --format, --level, or --service")
         if args.start is None or args.end is None:
