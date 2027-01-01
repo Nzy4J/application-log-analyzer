@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 from types import ModuleType
 from datetime import datetime, timezone
 
-from logtool.cli import main, build_parser, run_import, run_report
+from logtool.cli import main, build_parser, run_import, run_report, run_cleanup
 
 class TestBuildParser(unittest.TestCase):
     def test_path_only(self):
@@ -1003,3 +1003,159 @@ class TestReportCLI(unittest.TestCase):
                 mock_run_import.assert_not_called()
                 mock_read_lines.assert_not_called()
                 self.assertIn("--start and --end can only be used with --report", stderr_stream.getvalue())
+
+
+class TestCleanupCLI(unittest.TestCase):
+    def test_cleanup_preview_dispatches_with_utc_cutoff(self):
+        cases = [
+            ["--cleanup", "--preview", "--before", "2026-12-01T07:00:00-05:00"],
+            ["--cleanup", "--before", "2026-12-01T07:00:00-05:00", "--preview"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                with patch("logtool.cli.run_cleanup", return_value=1) as mock_run_cleanup:
+                    status = main(argv)
+                self.assertEqual(status, 1)
+                mock_run_cleanup.assert_called_once_with(
+                    datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+                    apply=False
+                )
+                self.assertIs(timezone.utc, mock_run_cleanup.call_args.args[0].tzinfo)
+
+    def test_cleanup_apply_dispatches_with_utc_cutoff(self):
+        argv = ["--cleanup", "--apply", "--before", "2026-12-01T12:00:00Z"]
+        with patch("logtool.cli.run_cleanup", return_value=1) as mock_run_cleanup:
+            status = main(argv)
+        self.assertEqual(status, 1)
+        mock_run_cleanup.assert_called_once_with(
+            datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc),
+            apply=True
+        )
+
+    def test_cleanup_requires_exactly_one_action(self):
+        cases = [
+            (["--cleanup", "--before", "2026-12-01T12:00:00Z"],"--cleanup requires either --preview or --apply"),
+            (["--cleanup", "--preview", "--apply", "--before", "2026-12-01T12:00:00Z"],"not allowed with argument"),
+        ]
+        for argv, diagnostic in cases:
+            with patch("logtool.cli.run_cleanup", return_value=1) as mock_run_cleanup:
+                with self.subTest(argv=argv):
+                    stderr_stream = StringIO()
+                    with redirect_stderr(stderr_stream):
+                        with self.assertRaises(SystemExit) as raised:
+                            main(argv)
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn(diagnostic, stderr_stream.getvalue())
+                    mock_run_cleanup.assert_not_called()
+
+
+    def test_cleanup_rejects_missing_or_invalid_cutoff(self):
+        base_argv = ["--cleanup", "--preview",]
+        cases = [
+            (base_argv, "--cleanup requires --before value."),
+            (base_argv + ["--before", "invalid"], "--before must be a valid timestamp with Z or a UTC offset"),
+            (base_argv + ["--before", "2026-12-01T12:00:00"], "--before must include a timezone"),
+        ]
+        for argv, diagnostic in cases:
+            with patch("logtool.cli.run_cleanup", return_value=1) as mock_run_cleanup:
+                with self.subTest(argv=argv):
+                    stderr_stream = StringIO()
+                    with redirect_stderr(stderr_stream):
+                        with self.assertRaises(SystemExit) as raised:
+                            main(argv)
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn(diagnostic, stderr_stream.getvalue())
+                    mock_run_cleanup.assert_not_called()
+
+    def test_cleanup_rejects_incompatible_arguments(self):
+        base_argv = ["--cleanup", "--preview", "--before", "2026-12-01T12:00:00Z",]
+        cases = [
+            (base_argv + ["sample.jsonl"], "--cleanup cannot be combined with a file path, --format, --level, --service, --start, or --end."),
+            (base_argv + ["--format", "jsonl"], "--cleanup cannot be combined with a file path, --format, --level, --service, --start, or --end."),
+            (base_argv + ["--level", "INFO"], "--cleanup cannot be combined with a file path, --format, --level, --service, --start, or --end."),
+            (base_argv + ["--service", "api"], "--cleanup cannot be combined with a file path, --format, --level, --service, --start, or --end."),
+            (base_argv + ["--start", "2026-12-01T10:00:00Z"], "--cleanup cannot be combined with a file path, --format, --level, --service, --start, or --end."),
+            (base_argv + ["--end", "2026-12-01T11:00:00Z"], "--cleanup cannot be combined with a file path, --format, --level, --service, --start, or --end."),
+
+            (base_argv + ["--import"], "not allowed with argument"),
+            (base_argv + ["--report"], "not allowed with argument"),
+
+            (["sample.jsonl", "--preview"], "--preview, --apply, and --before can only be used with --cleanup"),
+            (["sample.jsonl", "--apply"], "--preview, --apply, and --before can only be used with --cleanup"),
+            (["sample.jsonl", "--before", "2026-12-01T12:00:00Z"], "--preview, --apply, and --before can only be used with --cleanup")
+
+        ]
+        for argv, diagnostic in cases:
+            with patch("logtool.cli.run_cleanup", return_value=1) as mock_run_cleanup:
+                with self.subTest(argv=argv):
+                    stderr_stream = StringIO()
+                    with redirect_stderr(stderr_stream):
+                        with self.assertRaises(SystemExit) as raised:
+                            main(argv)
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn(diagnostic, stderr_stream.getvalue())
+                    mock_run_cleanup.assert_not_called()
+
+
+
+class TestRunCleanup(unittest.TestCase):
+    def test_cleanup_preview_counts_without_deleting(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        connection = fake_psycopg.connect.return_value.__enter__.return_value
+        fake_psycopg.Error = RuntimeError
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.db.count_events_before", return_value=3) as mock_count:
+                with patch("logtool.db.delete_events_before", return_value=1) as mock_delete:
+                    stdout_stream = StringIO()
+                    stderr_stream = StringIO()
+                    with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                        cutoff = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+                        status = run_cleanup(cutoff, apply=False)
+                    self.assertEqual(status, 0)
+                    mock_count.assert_called_once_with(connection, cutoff)
+                    mock_delete.assert_not_called()
+                    self.assertEqual(stdout_stream.getvalue(), "Events that would be deleted: 3\nCutoff (UTC): 2026-12-01T12:00:00+00:00\n")
+                    self.assertEqual(stderr_stream.getvalue(), "")
+
+    def test_cleanup_apply_deletes_without_counting(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock()
+        connection = fake_psycopg.connect.return_value.__enter__.return_value
+        fake_psycopg.Error = RuntimeError
+
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg}):
+            with patch("logtool.db.count_events_before", return_value=3) as mock_count:
+                with patch("logtool.db.delete_events_before", return_value=0) as mock_delete:
+                    stdout_stream = StringIO()
+                    stderr_stream = StringIO()
+                    with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                        cutoff = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+                        status = run_cleanup(cutoff, apply=True)
+                    self.assertEqual(status, 0)
+                    mock_count.assert_not_called()
+                    mock_delete.assert_called_once_with(connection, cutoff)
+                    self.assertEqual(stdout_stream.getvalue(), "Events deleted: 0\nCutoff (UTC): 2026-12-01T12:00:00+00:00\n")
+                    self.assertEqual(stderr_stream.getvalue(), "")
+
+    def test_cleanup_reports_failures_safely(self):
+        fake_psycopg = ModuleType("psycopg")
+        fake_psycopg.connect = MagicMock(side_effect=RuntimeError("synthetic internal detail"))
+        fake_psycopg.Error = RuntimeError
+
+        cases = [
+            ("missing driver", None, "Psycopg is not installed. Cleanup mode requires Psycopg\n"),
+            ("connection failure", fake_psycopg, "PostgreSQL cleanup failed.\n"),
+        ]
+        for label, module, expected_error in cases:
+            with self.subTest(label=label):
+                with patch.dict(sys.modules, {"psycopg": module}):
+                    stdout_stream = StringIO()
+                    stderr_stream = StringIO()
+                    with redirect_stdout(stdout_stream), redirect_stderr(stderr_stream):
+                        cutoff = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+                        status = run_cleanup(cutoff, apply=True)
+                    self.assertEqual(status, 1)
+                    self.assertEqual(stderr_stream.getvalue(), expected_error)
+                    self.assertEqual(stdout_stream.getvalue(), "")
